@@ -1,5 +1,15 @@
 ## 1.0.11
 
+### Final rebranding
+
+- Updated Home Assistant sidebar and repository branding.
+- Replaced banner, icon and logo; added a labelled example UI.
+- Expanded stored job history from 200 to 500 records.
+- Updated production defaults, comment search labels and documentation.
+- Preserved application slug, repository URL and storage schema.
+- Video Search expansion is no longer planned.
+
+
 ### Changed
 
 - Rebranded YTDL Manager to YT Concert Forge.

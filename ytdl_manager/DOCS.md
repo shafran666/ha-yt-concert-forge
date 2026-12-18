@@ -7,7 +7,7 @@ Add `https://github.com/shafran666/ha-ytdl-manager` in **Settings > Apps > Insta
 Paste a direct HTTPS URL for a single video with both video and audio streams. Playlists, multi-video collections and audio-only content are not supported. Select video/audio quality and codec, and optionally subtitles. Source support depends on yt-dlp and the remote service.
 
 ## Chapters
-The app reads chapters from video metadata and descriptions. Comments are searched when neither source contains chapters, or manually using **Search next 100 comments** or **Search all next comments**. Use **Stop search** to stop further batches. The highlighted chapter source is selected automatically; edits to titles and timestamps are used when embedding chapters into MKV. Missing closing brackets in imported titles are automatically completed.
+The app reads chapters from video metadata and descriptions. Comments are searched when neither source contains chapters, or manually using **Search next 1,000 comments** or **Search all remaining comments**. Use **Stop search** to stop further batches. The highlighted chapter source is selected automatically; edits to titles and timestamps are used when embedding chapters into MKV. Missing closing brackets in imported titles are automatically completed.
 
 ## Scheduling
 Schedule times use the timezone provided by Home Assistant. The app uses this timezone to interpret and display scheduled times. Downloads run sequentially; queued jobs can be reordered.

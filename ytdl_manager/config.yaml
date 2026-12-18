@@ -9,12 +9,12 @@ boot: auto
 init: true
 ingress: true
 ingress_port: 8765
-panel_icon: mdi:download-circle
-panel_title: YTDL Manager
+panel_icon: mdi:music-box-multiple
+panel_title: "YT Concert Forge"
 map:
   - type: media
     read_only: false
 options:
-  download_directory: "/media/dev-test-only"
+  download_directory: "/media/downloads"
 schema:
   download_directory: str

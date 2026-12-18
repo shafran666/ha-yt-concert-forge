@@ -10,7 +10,7 @@ VERSION='1.0.11'; ROOT=Path('/data'); ROOT.mkdir(exist_ok=True)
 OPTIONS=json.loads((ROOT/'options.json').read_text()) if (ROOT/'options.json').exists() else {}
 DEFAULT=Path(OPTIONS.get('download_directory','/media/downloads'))
 DB=ROOT/'jobs.json'; PREF=ROOT/'preferences.json'; UI=Path('/app/index.html'); TZ=ZoneInfo(os.environ.get('TZ','UTC'))
-LOCK=threading.RLock(); JOBS=[]; ACTIVE={}; METADATA={}; FORMAT_DETAILS={}; SEARCH={}; MAX_JOBS=200
+LOCK=threading.RLock(); JOBS=[]; ACTIVE={}; METADATA={}; FORMAT_DETAILS={}; SEARCH={}; MAX_JOBS=500
 RUNNING={'downloading','processing','cancelling'}
 QUEUE_STATES={'queued','scheduled','retry_wait'}
 def now(): return datetime.now(timezone.utc).isoformat()

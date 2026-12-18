@@ -1,3 +1,22 @@
+<!-- FORGE_CURRENT_OVERVIEW -->
+# YT Concert Forge
+
+![YT Concert Forge](screenshots/banner.png)
+
+**Download. Chapter. Archive.**
+
+Self-hosted concert downloader for Home Assistant OS, focused on YouTube. Editable chapters, manually authored subtitles, persistent queues and scheduled downloads. Stores up to 500 job records; the interface displays the latest 20. Comment search uses increments of 1,000 up to 100,000.
+
+### Example UI
+
+![YT Concert Forge - Example UI](screenshots/forge-screen.png)
+
+*Illustrative interface preview generated with Microsoft Copilot; the installed interface may differ.*
+
+The existing slug `ytdl_manager` and repository URL are unchanged. Video Search expansion is not planned.
+
+<!-- FORGE_CURRENT_OVERVIEW_END -->
+
 ![YT Concert Forge banner](screenshots/banner.png)
 
 <img src="ytdl_manager/icon.png" alt="YT Concert Forge app icon" width="120" />
@@ -12,7 +31,7 @@ A self-hosted yt-dlp download manager for **Home Assistant OS**, designed for co
 
 [![Add YT Concert Forge to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fshafran666%2Fha-ytdl-manager)
 
-![YT Concert Forge dashboard](screenshots/YTDL_Manager.png)
+![YT Concert Forge - Example UI](screenshots/forge-screen.png)
 
 ## Features
 
