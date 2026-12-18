@@ -230,11 +230,89 @@ def comment_status(key, **kw):
             COMMENT_PROGRESS.pop(next(iter(COMMENT_PROGRESS)))
         COMMENT_PROGRESS.setdefault(key,{}).update(kw)
 
-def extract(url,comments=False,limit=0):
+
+class CommentProgressLogger:
+    def __init__(self, key, previous, limit, delegate=None):
+        self.key = key
+        self.previous = previous
+        self.limit = limit
+        self.delegate = delegate
+        self.retrieved = 0
+        self.estimated_total = None
+
+    def observe(self, message):
+        message = str(message)
+
+        match = re.search(
+            r'Downloading ~(\d+) comments',
+            message
+        )
+
+        if match:
+            self.estimated_total = int(match.group(1))
+
+        match = re.search(
+            r'Downloading comment.*?\((\d+)/~(\d+|None)\)',
+            message
+        )
+
+        if match:
+            self.retrieved = max(
+                self.retrieved,
+                int(match.group(1))
+            )
+
+            if match.group(2) != 'None':
+                self.estimated_total = int(match.group(2))
+
+        match = re.search(
+            r'Extracted (\d+) comments',
+            message
+        )
+
+        if match:
+            self.retrieved = max(
+                self.retrieved,
+                int(match.group(1))
+            )
+
+        comment_status(
+            self.key,
+            phase='retrieving',
+            retrieved=self.retrieved,
+            estimated_total=self.estimated_total,
+            checked=self.previous,
+            limit=self.limit
+        )
+
+    def debug(self, message):
+        self.observe(message)
+        if self.delegate:
+            self.delegate.debug(message)
+
+    def info(self, message):
+        self.observe(message)
+        if self.delegate and hasattr(self.delegate, 'info'):
+            self.delegate.info(message)
+
+    def warning(self, message):
+        if self.delegate:
+            self.delegate.warning(message)
+
+    def error(self, message):
+        if self.delegate:
+            self.delegate.error(message)
+
+
+def extract(url,comments=False,limit=0,progress_logger=None):
     opts={'quiet':True,'no_warnings':True,'skip_download':True,'noplaylist':True}
     if comments:
         opts['getcomments']=True
         opts['extractor_args']={'youtube':{'max_comments':[str(limit)]}}
+    if progress_logger is not None:
+        progress_logger.delegate=opts.get('logger')
+        opts['logger']=progress_logger
+        opts['quiet']=False
     with yt_dlp.YoutubeDL(opts) as y: return y.extract_info(url,download=False)
 def codec_name(c):
     c=c.lower().split('.')[0]
@@ -842,7 +920,15 @@ class Handler(BaseHTTPRequestHandler):
                     try:
                         update('retrieving')
                         if not cache['limit_reached']:
-                            info=extract(url,True,limit)
+                            logger=CommentProgressLogger(
+                                key,len(cache['seen']),limit
+                            )
+                            comment_status(key,retrieved=0,estimated_total=None)
+                            info=extract(url,True,limit,progress_logger=logger)
+                            comment_status(
+                                key,
+                                retrieved=len(info.get('comments') or [])
+                            )
                             update('processing')
                             for c in info.get('comments') or []:
                                 cid=str(c.get('id') or '')
@@ -853,14 +939,12 @@ class Handler(BaseHTTPRequestHandler):
                                 update('processing')
                             cache['limit']=limit
                             received=len(info.get('comments') or [])
-                            reported_total=info.get('comment_count')
                             cache['limit_reached']=limit>=100000 or received<limit
-                            if isinstance(reported_total,int) and len(cache['seen'])>=reported_total:
-                                cache['end_reason']='exhausted'
+
+                            if received<limit:
+                                cache['end_reason']='no_more_returned'
                             elif limit>=100000:
                                 cache['end_reason']='maximum_limit'
-                            elif received<limit:
-                                cache['end_reason']='no_more_returned'
                             else:
                                 cache['end_reason']=None
                         update('complete')

@@ -1,5 +1,17 @@
 ## 1.0.12-dev
 
+### Live comment retrieval progress
+
+- Capture actual yt-dlp comment retrieval progress messages.
+- Display retrieved and uniquely checked comments separately.
+- Preserve the cumulative Search all timer and plain integer formatting.
+- Do not interpret the current batch comment_count as the total video comment count.
+- Distinguish a short response from the configured maximum search limit.
+- Preserve existing stop-after-current-batch behavior.
+- Preserve separate JavaScript, CSS and HTML assets.
+
+
+
 ### Comment search refinements
 
 - Display integer comment counts without grouping separators.

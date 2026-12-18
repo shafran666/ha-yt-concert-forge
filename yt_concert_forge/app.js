@@ -23,6 +23,8 @@ let commentPending=false;
 let commentStarted=0;
 let commentProgressGeneration=-1;
 let commentLastChecked=0;
+let commentRetrieved=0;
+let commentEstimatedTotal=null;
 let commentLastFound=0;
 let commentRequestedLimit=0;
 
@@ -43,6 +45,8 @@ function commentControls(){
 }
 
 function resetCommentProgress(){
+    commentRetrieved=0;
+    commentEstimatedTotal=null;
     commentStarted=0;
     commentProgressGeneration=-1;
     commentLastChecked=0;
@@ -69,6 +73,8 @@ async function findComments(token){
         commentStarted=Date.now();
 
     commentPending=true;
+    commentRetrieved=0;
+    commentEstimatedTotal=null;
 
     const id=Date.now()+'-'+Math.random();
 
@@ -84,9 +90,11 @@ async function findComments(token){
             phase='Stopping after current batch...';
 
         $('chapterStatus').textContent=
-            phase+' '+commentLastChecked+
+            phase+
+            ' Retrieved: '+commentRetrieved+
             ' / '+commentRequestedLimit+
-            ' checked | '+commentLastFound+
+            ' | Checked: '+commentLastChecked+
+            ' | '+commentLastFound+
             ' setlists | Elapsed: '+commentElapsed();
     }
 
@@ -107,6 +115,12 @@ async function findComments(token){
             );
 
             if(done||token!==generation)return;
+
+            if(Number.isInteger(st.retrieved))
+                commentRetrieved=st.retrieved;
+
+            if(Number.isInteger(st.estimated_total))
+                commentEstimatedTotal=st.estimated_total;
 
             if(Number.isInteger(st.checked))
                 commentLastChecked=st.checked;
@@ -171,7 +185,7 @@ async function findComments(token){
         if(commentAbort)
             ending='Search stopped';
         else if(result.end_reason==='exhausted')
-            ending='Search complete: All available comments checked';
+            ending='Search complete: No more comments returned';
         else if(result.end_reason==='maximum_limit')
             ending='Maximum limit of 100000 comments reached';
         else if(result.end_reason==='no_more_returned')
