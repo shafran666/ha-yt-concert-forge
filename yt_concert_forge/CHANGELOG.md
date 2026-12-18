@@ -1,3 +1,9 @@
+## 1.0.12-dev
+
+- Separate JavaScript and CSS assets through Ingress.
+- Report manual subtitle entry counts and retrieval time.
+- Analysis-only DEV with read-only media.
+
 ## 1.0.11
 
 ### Technical rebranding

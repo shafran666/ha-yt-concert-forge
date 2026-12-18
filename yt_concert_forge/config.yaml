@@ -1,20 +1,20 @@
-name: "YT Concert Forge"
-version: "1.0.11"
-slug: "yt_concert_forge"
+name: "YT Concert Forge DEV"
+version: "1.0.12-dev"
+slug: "yt_concert_forge_dev"
 description: "Concert downloader with smart chapter extraction, subtitles and scheduled downloads."
 arch:
   - amd64
 startup: application
-boot: auto
+boot: manual
 init: true
 ingress: true
 ingress_port: 8765
 panel_icon: mdi:music-box-multiple
-panel_title: "YT Concert Forge"
+panel_title: "YT Concert Forge DEV"
 map:
   - type: media
-    read_only: false
+    read_only: true
 options:
-  download_directory: "/media/downloads"
+  download_directory: "/media/dev-test-only"
 schema:
   download_directory: str

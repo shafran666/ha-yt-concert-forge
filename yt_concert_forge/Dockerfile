@@ -10,3 +10,5 @@ COPY index.html /app/index.html
 COPY run.sh /run.sh
 RUN chmod 755 /run.sh
 CMD ["/run.sh"]
+
+COPY app.js styles.css /app/

@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, unquote
 import yt_dlp
 
-VERSION='1.0.11'; ROOT=Path('/data'); ROOT.mkdir(exist_ok=True)
+VERSION="1.0.12-dev"; ROOT=Path('/data'); ROOT.mkdir(exist_ok=True)
 OPTIONS=json.loads((ROOT/'options.json').read_text()) if (ROOT/'options.json').exists() else {}
 DEFAULT=Path(OPTIONS.get('download_directory','/media/downloads'))
 DB=ROOT/'jobs.json'; PREF=ROOT/'preferences.json'; UI=Path('/app/index.html'); TZ=ZoneInfo(os.environ.get('TZ','UTC'))
@@ -221,6 +221,14 @@ def chapter_rows(text,duration):
         if t in seen or (result and t<result[-1]['start']): continue
         seen.add(t); result.append({'start':t,'title':close_brackets(n)})
     return result if len(result)>=3 else []
+
+SUB_PROGRESS = {}
+def subtitle_status(key, **fields):
+    if not key: return
+    with LOCK:
+        if key not in SUB_PROGRESS and len(SUB_PROGRESS)>=128:
+            SUB_PROGRESS.pop(next(iter(SUB_PROGRESS)))
+        SUB_PROGRESS.setdefault(key, {}).update(fields)
 
 def extract(url,comments=False,limit=0):
     opts={'quiet':True,'no_warnings':True,'skip_download':True,'noplaylist':True}
@@ -761,6 +769,18 @@ class Handler(BaseHTTPRequestHandler):
         path=self.path.split('?',1)[0]
         if path in ('/','/index.html'):
             b=UI.read_bytes(); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(b))); self.end_headers(); self.wfile.write(b)
+        elif path in ('/app.js','/styles.css'):
+            b=(UI.parent/path.lstrip('/')).read_bytes()
+            self.send_response(200)
+            self.send_header('Content-Type','application/javascript; charset=utf-8' if path.endswith('.js') else 'text/css; charset=utf-8')
+            self.send_header('Cache-Control','no-store')
+            self.send_header('Content-Length',str(len(b)))
+            self.end_headers(); self.wfile.write(b)
+        elif path=='/subtitle-progress':
+            from urllib.parse import parse_qs,urlsplit
+            key=parse_qs(urlsplit(self.path).query).get('id',[''])[0]
+            with LOCK: status=dict(SUB_PROGRESS.get(key,{}))
+            self.reply(200,status)
         elif path=='/health': self.reply(200,{'status':'ok','version':VERSION,'storage_available':DEFAULT.is_dir()})
         elif path=='/jobs':
             with LOCK: rows=sorted(JOBS,key=lambda j:(0 if j['state'] in ('downloading','processing','cancelling') else 1 if j['state'] in QUEUE_STATES else 2, int(j.get('queue_rank',JOBS.index(j))) if j['state'] in QUEUE_STATES else -datetime.fromisoformat(j['started']).timestamp()))[:20]
@@ -775,17 +795,27 @@ class Handler(BaseHTTPRequestHandler):
         if not self.allowed(): self.reply(403,{'error':'Ingress access only'}); return
         try:
             data=self.body(); path=self.path.split('?',1)[0]
+            if path in ('/download','/schedule','/resume','/cancel','/delete','/reorder'):
+                self.reply(403,{'error':'DEV analysis only'}); return
             if path=='/analyze':
                 url=str(data.get('url','')).strip()
                 if not valid_url(url): raise ValueError('Invalid URL')
+                progress_id=str(data.get('progress_id',''))[:80]
+                subtitle_status(progress_id,phase='retrieving',processed=0)
                 raw=extract(url)
+                subtitle_status(progress_id,phase='processing')
+                processed=0
+                for entries in (raw.get('subtitles') or {}).values():
+                    for entry in entries or []:
+                        processed+=1
+                        subtitle_status(progress_id,processed=processed)
                 if raw.get('_type') in ('playlist','multi_video') or raw.get('entries') is not None:
                     raise ValueError('Playlists and multi-video collections are not supported')
                 formats=raw.get('formats') or []
                 if not any(f.get('vcodec') not in (None,'none') for f in formats): raise ValueError('No video stream available')
                 if not any(f.get('acodec') not in (None,'none') for f in formats): raise ValueError('No audio stream available')
                 info=analyze_info(raw); METADATA[url]=info; FORMAT_DETAILS[url]=raw.get('formats') or []; SEARCH[url]={'seen':set(),'limit':0,'candidates':[],'limit_reached':False}
-                self.reply(200,info)
+                subtitle_status(progress_id,phase='complete',available=len(info.get('subtitles',[]))); self.reply(200,info)
             elif path=='/estimate':
                 url=str(data.get('url','')).strip()
                 if url not in METADATA: raise ValueError('Analyze URL first')
