@@ -1,5 +1,16 @@
 ## 1.0.12-dev
 
+### Comment search refinements
+
+- Display integer comment counts without grouping separators.
+- Keep cumulative elapsed time during Search all.
+- Distinguish confirmed exhaustion, maximum limit and short responses.
+- Disable search controls after completion.
+- Improve stopping feedback.
+- Preserve separate JavaScript, CSS and HTML assets.
+
+
+
 - Live unique comment processing counts, setlist counts and elapsed time.
 - Separate frontend assets.
 - Stop prevents subsequent batches; active request may finish.

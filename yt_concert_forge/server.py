@@ -851,9 +851,20 @@ class Handler(BaseHTTPRequestHandler):
                                 cache['seen'].add(cid)
                                 if chapters: cache['candidates'].append({'id':'comment-'+cid,'label':f'Comment {len(cache["candidates"])+1} ({len(chapters)})','source':'comments','chapters':chapters,'author':c.get('author') or 'unknown','date':c.get('timestamp')})
                                 update('processing')
-                            cache['limit']=limit; cache['limit_reached']=limit>=100000 or len(info.get('comments') or [])<limit
+                            cache['limit']=limit
+                            received=len(info.get('comments') or [])
+                            reported_total=info.get('comment_count')
+                            cache['limit_reached']=limit>=100000 or received<limit
+                            if isinstance(reported_total,int) and len(cache['seen'])>=reported_total:
+                                cache['end_reason']='exhausted'
+                            elif limit>=100000:
+                                cache['end_reason']='maximum_limit'
+                            elif received<limit:
+                                cache['end_reason']='no_more_returned'
+                            else:
+                                cache['end_reason']=None
                         update('complete')
-                        self.reply(200,{'candidates':cache['candidates'],'limit_reached':cache['limit_reached'],'checked':len(cache['seen'])})
+                        self.reply(200,{'candidates':cache['candidates'],'limit_reached':cache['limit_reached'],'checked':len(cache['seen']),'end_reason':cache.get('end_reason'),'requested_limit':cache['limit']})
                     except Exception:
                         update('error'); raise
             elif path=='/folders':
