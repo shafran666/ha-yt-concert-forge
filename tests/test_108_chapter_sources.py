@@ -1,6 +1,6 @@
 import ast,re
 from pathlib import Path
-S=(Path(__file__).resolve().parents[1]/'ytdl_manager/server.py').read_text()
+S=(Path(__file__).resolve().parents[1]/'yt_concert_forge/server.py').read_text()
 def functions():
  t=ast.parse(S);names=('normalize_video_chapters','chapter_source_quality')
  ns={'re':re}

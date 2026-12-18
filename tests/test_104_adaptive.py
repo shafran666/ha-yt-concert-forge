@@ -1,7 +1,7 @@
 import ast, pathlib
 import pytest
 from unittest.mock import patch
-SRC=(pathlib.Path(__file__).resolve().parents[1]/'ytdl_manager/server.py').read_text()
+SRC=(pathlib.Path(__file__).resolve().parents[1]/'yt_concert_forge/server.py').read_text()
 TREE=ast.parse(SRC)
 def functions(*names):
     nodes=[n for n in TREE.body if isinstance(n,ast.FunctionDef) and n.name in names]

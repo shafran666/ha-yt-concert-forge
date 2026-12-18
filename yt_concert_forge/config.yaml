@@ -1,6 +1,6 @@
 name: "YT Concert Forge"
 version: "1.0.11"
-slug: "ytdl_manager"
+slug: "yt_concert_forge"
 description: "Concert downloader with smart chapter extraction, subtitles and scheduled downloads."
 arch:
   - amd64

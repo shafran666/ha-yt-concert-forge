@@ -1,7 +1,7 @@
 import ast
 from pathlib import Path
 R=Path(__file__).resolve().parents[1]
-S=(R/'ytdl_manager/server.py').read_text()
+S=(R/'yt_concert_forge/server.py').read_text()
 def test_no_automatic_caption_metadata():
     assert "info.get('automatic_captions')" not in S
     assert "subs=sorted((info.get('subtitles') or {}).keys())" in S

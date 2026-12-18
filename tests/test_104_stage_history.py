@@ -1,7 +1,7 @@
 import ast
 from pathlib import Path
 R=Path(__file__).resolve().parents[1]
-S=(R/'ytdl_manager/server.py').read_text(); H=(R/'ytdl_manager/index.html').read_text()
+S=(R/'yt_concert_forge/server.py').read_text(); H=(R/'yt_concert_forge/index.html').read_text()
 def helper():
  fn=next(n for n in ast.parse(S).body if isinstance(n,ast.FunctionDef) and n.name=='ytdl104_record_stages')
  ns={};exec(compile(ast.Module(body=[fn],type_ignores=[]),'<test>','exec'),ns)

@@ -1,6 +1,6 @@
 import ast,re
 from pathlib import Path
-S=(Path(__file__).resolve().parents[1]/'ytdl_manager/server.py').read_text()
+S=(Path(__file__).resolve().parents[1]/'yt_concert_forge/server.py').read_text()
 TRACKS='''Track 01: 1:10
 Track 02: 6:23
 Track 03: 9:38

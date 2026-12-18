@@ -2,7 +2,7 @@ import ast
 from pathlib import Path
 from urllib.parse import urlsplit
 ROOT=Path(__file__).resolve().parents[1]
-SERVER=ROOT/'ytdl_manager/server.py'
+SERVER=ROOT/'yt_concert_forge/server.py'
 SRC=SERVER.read_text()
 TREE=ast.parse(SRC)
 def url_check():
@@ -23,15 +23,15 @@ def test_remux_requested():
     assert SRC.count("'--merge-output-format','mkv'")==1
     assert SRC.count("'--remux-video','mkv'")==1
 def test_no_search_engine():
-    assert not (ROOT/'ytdl_manager/search_engine.py').exists()
+    assert not (ROOT/'yt_concert_forge/search_engine.py').exists()
 def test_no_conflicts():
-    for p in [SERVER,ROOT/'ytdl_manager/Dockerfile',ROOT/'ytdl_manager/config.yaml']:
+    for p in [SERVER,ROOT/'yt_concert_forge/Dockerfile',ROOT/'yt_concert_forge/config.yaml']:
         t=p.read_text()
         assert '<<<<<<< HEAD' not in t and '>>>>>>> ' not in t
 def test_changelog():
-    assert '1.0.4-dev' in (ROOT/'ytdl_manager/CHANGELOG.md').read_text()
+    assert '1.0.4-dev' in (ROOT/'yt_concert_forge/CHANGELOG.md').read_text()
 def test_docker_dependencies():
-    t=(ROOT/'ytdl_manager/Dockerfile').read_text().lower()
+    t=(ROOT/'yt_concert_forge/Dockerfile').read_text().lower()
     assert 'deno' in t and 'yt-dlp' in t and ('ejs' in t or 'default' in t)
 def test_resume_and_no_playlist():
     assert '--continue' in SRC and '--no-playlist' in SRC

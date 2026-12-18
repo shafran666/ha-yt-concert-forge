@@ -1,6 +1,6 @@
 import ast,re
 from pathlib import Path
-S=(Path(__file__).resolve().parents[1]/'ytdl_manager/server.py').read_text()
+S=(Path(__file__).resolve().parents[1]/'yt_concert_forge/server.py').read_text()
 def parse(text):
  fn=next(n for n in ast.parse(S).body if isinstance(n,ast.FunctionDef) and n.name=='chapter_rows')
  ns={'re':re,'close_brackets':lambda s:s}

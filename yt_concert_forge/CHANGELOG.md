@@ -1,5 +1,12 @@
 ## 1.0.11
 
+### Technical rebranding
+
+- Renamed the production app slug and source directory to `yt_concert_forge`.
+- Renamed the GitHub repository to `ha-yt-concert-forge`.
+- Existing installations require explicit data migration; no automatic deletion or migration.
+
+
 ### Final rebranding
 
 - Updated Home Assistant sidebar and repository branding.

@@ -13,13 +13,13 @@ Self-hosted concert downloader for Home Assistant OS, focused on YouTube. Editab
 
 *Illustrative interface preview generated with Microsoft Copilot; the installed interface may differ.*
 
-The existing slug `ytdl_manager` and repository URL are unchanged. Video Search expansion is not planned.
+The existing slug `yt_concert_forge` and repository URL are unchanged. Video Search expansion is not planned.
 
 <!-- FORGE_CURRENT_OVERVIEW_END -->
 
 ![YT Concert Forge banner](screenshots/banner.png)
 
-<img src="ytdl_manager/icon.png" alt="YT Concert Forge app icon" width="120" />
+<img src="yt_concert_forge/icon.png" alt="YT Concert Forge app icon" width="120" />
 
 # YT Concert Forge
 
@@ -29,7 +29,7 @@ A self-hosted yt-dlp download manager for **Home Assistant OS**, designed for co
 >
 > **Status:** experimental, AMD64-only. Test with short videos before relying on scheduling, retries, chapter embedding or large downloads.
 
-[![Add YT Concert Forge to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fshafran666%2Fha-ytdl-manager)
+[![Add YT Concert Forge to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fshafran666%2Fha-yt-concert-forge)
 
 ![YT Concert Forge - Example UI](screenshots/forge-screen.png)
 
@@ -112,11 +112,11 @@ If you enjoy using it and would like to support future development, you can buy 
 
 ## Version 1.0.1
 
-This update adds Home Assistant timezone scheduling, broader single-video yt-dlp support, improved chapter comments and bracket handling, and a subtitle-error fallback. See [Changelog](ytdl_manager/CHANGELOG.md).
+This update adds Home Assistant timezone scheduling, broader single-video yt-dlp support, improved chapter comments and bracket handling, and a subtitle-error fallback. See [Changelog](yt_concert_forge/CHANGELOG.md).
 
 ## Roadmap
 
-See [GitHub Issues](https://github.com/shafran666/ha-ytdl-manager/issues) and [Milestones](https://github.com/shafran666/ha-ytdl-manager/milestones) for planned improvements, testing and future releases.
+See [GitHub Issues](https://github.com/shafran666/ha-yt-concert-forge/issues) and [Milestones](https://github.com/shafran666/ha-yt-concert-forge/milestones) for planned improvements, testing and future releases.
 
 - **v1.0.2:** Reliability and regression testing
 - **v1.1.0:** Video search
@@ -126,4 +126,4 @@ See [GitHub Issues](https://github.com/shafran666/ha-ytdl-manager/issues) and [M
 
 ## Version 1.0.2
 
-Reliability update: disk-space monitoring, smoother progress and ETA, and clearer errors. See [Changelog](ytdl_manager/CHANGELOG.md) and [GitHub Issues](https://github.com/shafran666/ha-ytdl-manager/issues).
+Reliability update: disk-space monitoring, smoother progress and ETA, and clearer errors. See [Changelog](yt_concert_forge/CHANGELOG.md) and [GitHub Issues](https://github.com/shafran666/ha-yt-concert-forge/issues).

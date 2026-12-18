@@ -2,7 +2,7 @@ import ast,json,subprocess
 from pathlib import Path
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
-SRC=(ROOT/'ytdl_manager/server.py').read_text()
+SRC=(ROOT/'yt_concert_forge/server.py').read_text()
 TREE=ast.parse(SRC)
 def helpers():
  names={'ytdl104_sidecar_snapshot','ytdl104_cleanup_embedded_sidecars'}

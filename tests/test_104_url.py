@@ -1,7 +1,7 @@
 import ast
 from urllib.parse import urlsplit
 from pathlib import Path
-src=Path('ytdl_manager/server.py').read_text()
+src=Path('yt_concert_forge/server.py').read_text()
 node=next(n for n in ast.parse(src).body if isinstance(n,ast.FunctionDef) and n.name=='valid_url')
 ns={'urlsplit':urlsplit}
 exec(compile(ast.Module(body=[node],type_ignores=[]),'<test>','exec'),ns)

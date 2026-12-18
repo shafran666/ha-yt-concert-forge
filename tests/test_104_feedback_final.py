@@ -1,7 +1,7 @@
 import ast
 from pathlib import Path
 R=Path(__file__).resolve().parents[1]
-S=(R/'ytdl_manager/server.py').read_text();H=(R/'ytdl_manager/index.html').read_text()
+S=(R/'yt_concert_forge/server.py').read_text();H=(R/'yt_concert_forge/index.html').read_text()
 def test_server_parses():ast.parse(S)
 def test_safe_folder_and_creation():
  assert 'strict=False' in S and '# YTDL104_CREATE_SAFE_DIRECTORY' in S
