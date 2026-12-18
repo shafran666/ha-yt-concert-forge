@@ -222,13 +222,13 @@ def chapter_rows(text,duration):
         seen.add(t); result.append({'start':t,'title':close_brackets(n)})
     return result if len(result)>=3 else []
 
-SUB_PROGRESS = {}
-def subtitle_status(key, **fields):
-    if not key: return
+COMMENT_PROGRESS = {}
+COMMENT_LOCK = threading.Lock()
+def comment_status(key, **kw):
     with LOCK:
-        if key not in SUB_PROGRESS and len(SUB_PROGRESS)>=128:
-            SUB_PROGRESS.pop(next(iter(SUB_PROGRESS)))
-        SUB_PROGRESS.setdefault(key, {}).update(fields)
+        if key not in COMMENT_PROGRESS and len(COMMENT_PROGRESS)>=128:
+            COMMENT_PROGRESS.pop(next(iter(COMMENT_PROGRESS)))
+        COMMENT_PROGRESS.setdefault(key,{}).update(kw)
 
 def extract(url,comments=False,limit=0):
     opts={'quiet':True,'no_warnings':True,'skip_download':True,'noplaylist':True}
@@ -771,15 +771,11 @@ class Handler(BaseHTTPRequestHandler):
             b=UI.read_bytes(); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(b))); self.end_headers(); self.wfile.write(b)
         elif path in ('/app.js','/styles.css'):
             b=(UI.parent/path.lstrip('/')).read_bytes()
-            self.send_response(200)
-            self.send_header('Content-Type','application/javascript; charset=utf-8' if path.endswith('.js') else 'text/css; charset=utf-8')
-            self.send_header('Cache-Control','no-store')
-            self.send_header('Content-Length',str(len(b)))
-            self.end_headers(); self.wfile.write(b)
-        elif path=='/subtitle-progress':
+            self.send_response(200); self.send_header('Content-Type','application/javascript' if path.endswith('.js') else 'text/css'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(b))); self.end_headers(); self.wfile.write(b)
+        elif path=='/comment-progress':
             from urllib.parse import parse_qs,urlsplit
             key=parse_qs(urlsplit(self.path).query).get('id',[''])[0]
-            with LOCK: status=dict(SUB_PROGRESS.get(key,{}))
+            with LOCK: status=dict(COMMENT_PROGRESS.get(key,{}))
             self.reply(200,status)
         elif path=='/health': self.reply(200,{'status':'ok','version':VERSION,'storage_available':DEFAULT.is_dir()})
         elif path=='/jobs':
@@ -800,22 +796,14 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/analyze':
                 url=str(data.get('url','')).strip()
                 if not valid_url(url): raise ValueError('Invalid URL')
-                progress_id=str(data.get('progress_id',''))[:80]
-                subtitle_status(progress_id,phase='retrieving',processed=0)
                 raw=extract(url)
-                subtitle_status(progress_id,phase='processing')
-                processed=0
-                for entries in (raw.get('subtitles') or {}).values():
-                    for entry in entries or []:
-                        processed+=1
-                        subtitle_status(progress_id,processed=processed)
                 if raw.get('_type') in ('playlist','multi_video') or raw.get('entries') is not None:
                     raise ValueError('Playlists and multi-video collections are not supported')
                 formats=raw.get('formats') or []
                 if not any(f.get('vcodec') not in (None,'none') for f in formats): raise ValueError('No video stream available')
                 if not any(f.get('acodec') not in (None,'none') for f in formats): raise ValueError('No audio stream available')
                 info=analyze_info(raw); METADATA[url]=info; FORMAT_DETAILS[url]=raw.get('formats') or []; SEARCH[url]={'seen':set(),'limit':0,'candidates':[],'limit_reached':False}
-                subtitle_status(progress_id,phase='complete',available=len(info.get('subtitles',[]))); self.reply(200,info)
+                self.reply(200,info)
             elif path=='/estimate':
                 url=str(data.get('url','')).strip()
                 if url not in METADATA: raise ValueError('Analyze URL first')
@@ -843,20 +831,31 @@ class Handler(BaseHTTPRequestHandler):
                 total=vs+ass
                 self.reply(200,{'size_mb':round(total/1000000,1),'estimated':not(vexact and aexact)})
             elif path=='/comments':
+                key=str(data.get('progress_id',''))[:100]
                 url=data.get('url')
-                if url not in METADATA: raise ValueError('Analyze first')
-                cache=SEARCH.setdefault(url,{'seen':set(),'limit':0,'candidates':[],'limit_reached':False})
-                if cache['limit_reached']: self.reply(200,{'candidates':cache['candidates'],'limit_reached':True,'checked':cache['limit']}); return
-                limit=min(cache['limit']+1000,100000)
-                info=extract(url,True,limit)
-                for c in info.get('comments') or []:
-                    cid=str(c.get('id') or '')
-                    if not cid or cid in cache['seen']: continue
-                    cache['seen'].add(cid)
-                    chapters=chapter_rows(c.get('text'),METADATA[url]['duration'])
-                    if chapters: cache['candidates'].append({'id':'comment-'+cid,'label':f'Comment {len(cache["candidates"])+1} ({len(chapters)})','source':'comments','chapters':chapters,'author':c.get('author') or 'unknown','date':c.get('timestamp')})
-                cache['limit']=limit; cache['limit_reached']=limit>=100000 or len(info.get('comments') or [])<limit
-                self.reply(200,{'candidates':cache['candidates'],'limit_reached':cache['limit_reached'],'checked':cache['limit']})
+                with COMMENT_LOCK:
+                    if url not in METADATA: raise ValueError('Analyze first')
+                    cache=SEARCH.setdefault(url,{'seen':set(),'limit':0,'candidates':[],'limit_reached':False})
+                    limit=min(cache['limit']+1000,100000)
+                    def update(phase):
+                        comment_status(key,phase=phase,checked=len(cache['seen']),found=len(cache['candidates']),limit=limit)
+                    try:
+                        update('retrieving')
+                        if not cache['limit_reached']:
+                            info=extract(url,True,limit)
+                            update('processing')
+                            for c in info.get('comments') or []:
+                                cid=str(c.get('id') or '')
+                                if not cid or cid in cache['seen']: continue
+                                chapters=chapter_rows(c.get('text'),METADATA[url]['duration'])
+                                cache['seen'].add(cid)
+                                if chapters: cache['candidates'].append({'id':'comment-'+cid,'label':f'Comment {len(cache["candidates"])+1} ({len(chapters)})','source':'comments','chapters':chapters,'author':c.get('author') or 'unknown','date':c.get('timestamp')})
+                                update('processing')
+                            cache['limit']=limit; cache['limit_reached']=limit>=100000 or len(info.get('comments') or [])<limit
+                        update('complete')
+                        self.reply(200,{'candidates':cache['candidates'],'limit_reached':cache['limit_reached'],'checked':len(cache['seen'])})
+                    except Exception:
+                        update('error'); raise
             elif path=='/folders':
                 folder=allowed_dir(data.get('path','/media'))
                 children=[]

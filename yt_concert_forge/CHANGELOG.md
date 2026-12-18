@@ -1,8 +1,8 @@
 ## 1.0.12-dev
 
-- Separate JavaScript and CSS assets through Ingress.
-- Report manual subtitle entry counts and retrieval time.
-- Analysis-only DEV with read-only media.
+- Live unique comment processing counts, setlist counts and elapsed time.
+- Separate frontend assets.
+- Stop prevents subsequent batches; active request may finish.
 
 ## 1.0.11
 
