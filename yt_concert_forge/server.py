@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, unquote
 import yt_dlp
 
-VERSION='1.0.11'; ROOT=Path('/data'); ROOT.mkdir(exist_ok=True)
+VERSION="1.0.12"; ROOT=Path('/data'); ROOT.mkdir(exist_ok=True)
 OPTIONS=json.loads((ROOT/'options.json').read_text()) if (ROOT/'options.json').exists() else {}
 DEFAULT=Path(OPTIONS.get('download_directory','/media/downloads'))
 DB=ROOT/'jobs.json'; PREF=ROOT/'preferences.json'; UI=Path('/app/index.html'); TZ=ZoneInfo(os.environ.get('TZ','UTC'))
@@ -222,11 +222,97 @@ def chapter_rows(text,duration):
         seen.add(t); result.append({'start':t,'title':close_brackets(n)})
     return result if len(result)>=3 else []
 
-def extract(url,comments=False,limit=0):
+COMMENT_PROGRESS = {}
+COMMENT_LOCK = threading.Lock()
+def comment_status(key, **kw):
+    with LOCK:
+        if key not in COMMENT_PROGRESS and len(COMMENT_PROGRESS)>=128:
+            COMMENT_PROGRESS.pop(next(iter(COMMENT_PROGRESS)))
+        COMMENT_PROGRESS.setdefault(key,{}).update(kw)
+
+
+class CommentProgressLogger:
+    def __init__(self, key, previous, limit, delegate=None):
+        self.key = key
+        self.previous = previous
+        self.limit = limit
+        self.delegate = delegate
+        self.retrieved = 0
+        self.estimated_total = None
+
+    def observe(self, message):
+        message = str(message)
+
+        match = re.search(
+            r'Downloading ~(\d+) comments',
+            message
+        )
+
+        if match:
+            self.estimated_total = int(match.group(1))
+
+        match = re.search(
+            r'Downloading comment.*?\((\d+)/~(\d+|None)\)',
+            message
+        )
+
+        if match:
+            self.retrieved = max(
+                self.retrieved,
+                int(match.group(1))
+            )
+
+            if match.group(2) != 'None':
+                self.estimated_total = int(match.group(2))
+
+        match = re.search(
+            r'Extracted (\d+) comments',
+            message
+        )
+
+        if match:
+            self.retrieved = max(
+                self.retrieved,
+                int(match.group(1))
+            )
+
+        comment_status(
+            self.key,
+            phase='retrieving',
+            retrieved=self.retrieved,
+            estimated_total=self.estimated_total,
+            checked=self.previous,
+            limit=self.limit
+        )
+
+    def debug(self, message):
+        self.observe(message)
+        if self.delegate:
+            self.delegate.debug(message)
+
+    def info(self, message):
+        self.observe(message)
+        if self.delegate and hasattr(self.delegate, 'info'):
+            self.delegate.info(message)
+
+    def warning(self, message):
+        if self.delegate:
+            self.delegate.warning(message)
+
+    def error(self, message):
+        if self.delegate:
+            self.delegate.error(message)
+
+
+def extract(url,comments=False,limit=0,progress_logger=None):
     opts={'quiet':True,'no_warnings':True,'skip_download':True,'noplaylist':True}
     if comments:
         opts['getcomments']=True
         opts['extractor_args']={'youtube':{'max_comments':[str(limit)]}}
+    if progress_logger is not None:
+        progress_logger.delegate=opts.get('logger')
+        opts['logger']=progress_logger
+        opts['quiet']=False
     with yt_dlp.YoutubeDL(opts) as y: return y.extract_info(url,download=False)
 def codec_name(c):
     c=c.lower().split('.')[0]
@@ -761,6 +847,14 @@ class Handler(BaseHTTPRequestHandler):
         path=self.path.split('?',1)[0]
         if path in ('/','/index.html'):
             b=UI.read_bytes(); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(b))); self.end_headers(); self.wfile.write(b)
+        elif path in ('/app.js','/styles.css'):
+            b=(UI.parent/path.lstrip('/')).read_bytes()
+            self.send_response(200); self.send_header('Content-Type','application/javascript' if path.endswith('.js') else 'text/css'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(b))); self.end_headers(); self.wfile.write(b)
+        elif path=='/comment-progress':
+            from urllib.parse import parse_qs,urlsplit
+            key=parse_qs(urlsplit(self.path).query).get('id',[''])[0]
+            with LOCK: status=dict(COMMENT_PROGRESS.get(key,{}))
+            self.reply(200,status)
         elif path=='/health': self.reply(200,{'status':'ok','version':VERSION,'storage_available':DEFAULT.is_dir()})
         elif path=='/jobs':
             with LOCK: rows=sorted(JOBS,key=lambda j:(0 if j['state'] in ('downloading','processing','cancelling') else 1 if j['state'] in QUEUE_STATES else 2, int(j.get('queue_rank',JOBS.index(j))) if j['state'] in QUEUE_STATES else -datetime.fromisoformat(j['started']).timestamp()))[:20]
@@ -813,20 +907,48 @@ class Handler(BaseHTTPRequestHandler):
                 total=vs+ass
                 self.reply(200,{'size_mb':round(total/1000000,1),'estimated':not(vexact and aexact)})
             elif path=='/comments':
+                key=str(data.get('progress_id',''))[:100]
                 url=data.get('url')
-                if url not in METADATA: raise ValueError('Analyze first')
-                cache=SEARCH.setdefault(url,{'seen':set(),'limit':0,'candidates':[],'limit_reached':False})
-                if cache['limit_reached']: self.reply(200,{'candidates':cache['candidates'],'limit_reached':True,'checked':cache['limit']}); return
-                limit=min(cache['limit']+1000,100000)
-                info=extract(url,True,limit)
-                for c in info.get('comments') or []:
-                    cid=str(c.get('id') or '')
-                    if not cid or cid in cache['seen']: continue
-                    cache['seen'].add(cid)
-                    chapters=chapter_rows(c.get('text'),METADATA[url]['duration'])
-                    if chapters: cache['candidates'].append({'id':'comment-'+cid,'label':f'Comment {len(cache["candidates"])+1} ({len(chapters)})','source':'comments','chapters':chapters,'author':c.get('author') or 'unknown','date':c.get('timestamp')})
-                cache['limit']=limit; cache['limit_reached']=limit>=100000 or len(info.get('comments') or [])<limit
-                self.reply(200,{'candidates':cache['candidates'],'limit_reached':cache['limit_reached'],'checked':cache['limit']})
+                with COMMENT_LOCK:
+                    if url not in METADATA: raise ValueError('Analyze first')
+                    cache=SEARCH.setdefault(url,{'seen':set(),'limit':0,'candidates':[],'limit_reached':False})
+                    limit=min(cache['limit']+1000,100000)
+                    def update(phase):
+                        comment_status(key,phase=phase,checked=len(cache['seen']),found=len(cache['candidates']),limit=limit)
+                    try:
+                        update('retrieving')
+                        if not cache['limit_reached']:
+                            logger=CommentProgressLogger(
+                                key,len(cache['seen']),limit
+                            )
+                            comment_status(key,retrieved=0,estimated_total=None)
+                            info=extract(url,True,limit,progress_logger=logger)
+                            comment_status(
+                                key,
+                                retrieved=len(info.get('comments') or [])
+                            )
+                            update('processing')
+                            for c in info.get('comments') or []:
+                                cid=str(c.get('id') or '')
+                                if not cid or cid in cache['seen']: continue
+                                chapters=chapter_rows(c.get('text'),METADATA[url]['duration'])
+                                cache['seen'].add(cid)
+                                if chapters: cache['candidates'].append({'id':'comment-'+cid,'label':f'Comment {len(cache["candidates"])+1} ({len(chapters)})','source':'comments','chapters':chapters,'author':c.get('author') or 'unknown','date':c.get('timestamp')})
+                                update('processing')
+                            cache['limit']=limit
+                            received=len(info.get('comments') or [])
+                            cache['limit_reached']=limit>=100000 or received<limit
+
+                            if received<limit:
+                                cache['end_reason']='no_more_returned'
+                            elif limit>=100000:
+                                cache['end_reason']='maximum_limit'
+                            else:
+                                cache['end_reason']=None
+                        update('complete')
+                        self.reply(200,{'candidates':cache['candidates'],'limit_reached':cache['limit_reached'],'checked':len(cache['seen']),'end_reason':cache.get('end_reason'),'requested_limit':cache['limit']})
+                    except Exception:
+                        update('error'); raise
             elif path=='/folders':
                 folder=allowed_dir(data.get('path','/media'))
                 children=[]

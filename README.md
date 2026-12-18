@@ -127,3 +127,16 @@ See [GitHub Issues](https://github.com/shafran666/ha-yt-concert-forge/issues) an
 ## Version 1.0.2
 
 Reliability update: disk-space monitoring, smoother progress and ETA, and clearer errors. See [Changelog](yt_concert_forge/CHANGELOG.md) and [GitHub Issues](https://github.com/shafran666/ha-yt-concert-forge/issues).
+
+<!-- FORGE_112_FEATURES -->
+
+## Live Comment Search Progress
+
+YT Concert Forge displays actual comment retrieval
+and unique processing counts, discovered setlists
+and elapsed search time.
+
+The interface uses separate HTML, JavaScript and CSS
+assets while preserving Home Assistant Ingress support.
+
+<!-- FORGE_112_FEATURES_END -->

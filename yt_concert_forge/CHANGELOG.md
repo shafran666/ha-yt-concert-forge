@@ -1,3 +1,40 @@
+## 1.0.12
+
+### Added
+
+- Live comment retrieval progress using actual yt-dlp events.
+- Separate retrieved and uniquely checked comment counters.
+- Live discovered setlist counts.
+- Cumulative elapsed time during continuous comment searches.
+
+### Improved
+
+- Comment search completion and stopping feedback.
+- Search control states after reaching the configured limit
+  or receiving no further comments.
+- Plain integer counters without locale-specific grouping.
+
+### Architecture
+
+- Separate JavaScript, CSS and HTML files.
+- Relative frontend asset routing through Home Assistant Ingress.
+- Preserved Python backend and existing API functionality.
+
+### Compatibility
+
+- Preserved the yt_concert_forge application slug.
+- Preserved persistent data structure and preferences.
+- Preserved the 500-record history storage limit.
+- Preserved the 100000 comment search ceiling and 1000 step.
+- Restored production download and scheduling permissions.
+- Preserved manually authored subtitle support.
+
+### Validation
+
+- Offline logger and completion-condition tests passed in DEV.
+- Manual DEV acceptance confirmed by the maintainer.
+- Stable runtime installation and download verification remain pending.
+
 ## 1.0.11
 
 ### Technical rebranding
