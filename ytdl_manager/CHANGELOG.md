@@ -1,3 +1,8 @@
+## 1.0.10
+
+- Expand chapter parsing for title-first and timestamp-first lists, numbered entries, hour timestamps, ranges and mixed whitespace.
+- Normalize Unicode and mixed line endings, validate chapter order and remove duplicate starts.
+
 ## 1.0.9 Stable
 - Recognize numbered chapter titles followed by timestamps in parentheses.
 

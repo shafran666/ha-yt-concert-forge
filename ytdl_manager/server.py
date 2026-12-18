@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, unquote
 import yt_dlp
 
-VERSION='1.0.9'; ROOT=Path('/data'); ROOT.mkdir(exist_ok=True)
+VERSION='1.0.10'; ROOT=Path('/data'); ROOT.mkdir(exist_ok=True)
 OPTIONS=json.loads((ROOT/'options.json').read_text()) if (ROOT/'options.json').exists() else {}
 DEFAULT=Path(OPTIONS.get('download_directory','/media/downloads'))
 DB=ROOT/'jobs.json'; PREF=ROOT/'preferences.json'; UI=Path('/app/index.html'); TZ=ZoneInfo(os.environ.get('TZ','UTC'))
@@ -138,33 +138,89 @@ def _chapter_rows_base(text,duration):
     return result if len(result)>=3 else []
 # YTDL109_PARENTHESIZED_CHAPTERS
 def chapter_rows(text,duration):
-    # Preserve existing timestamp-first, title-first and multi-timestamp handling.
-    # Only normalize unambiguous, consecutive title + (timestamp) rows.
-    pattern=re.compile(r'^\s*(?:\d{1,3}\s*[.)]\s*)?(.{2,180}?)\s*\(((?:\d{1,2}:)?\d{1,2}:\d{2})\)\s*$')
-    original=(text or '').splitlines()
-    matches=[]
-    for line in original:
-        m=pattern.fullmatch(line)
-        if not m:continue
-        name,stamp=m.groups()
-        parts=[int(x) for x in stamp.split(':')]
-        if parts[-1]>=60 or parts[-2]>=60:continue
-        sec=parts[0]*60+parts[1] if len(parts)==2 else parts[0]*3600+parts[1]*60+parts[2]
-        if duration and sec>=duration:continue
-        matches.append((sec,name.strip()))
-    # Require a sequence, not isolated duration annotations in prose.
-    if len(matches)>=3 and all(b[0]>a[0] for a,b in zip(matches,matches[1:])):
-        # Normalize matched lines, preserving all other text for existing parser.
-        normalized=[]
-        for line in original:
-            m=pattern.fullmatch(line)
-            if m:
-                name,stamp=m.groups()
-                normalized.append(stamp+' '+name.strip())
-            else:normalized.append(line)
-        parsed=_chapter_rows_base('\n'.join(normalized),duration)
-        if parsed:return parsed
-    return _chapter_rows_base(text,duration)
+    import re
+    import unicodedata
+    text=unicodedata.normalize('NFKC',text or '')
+    text=re.sub(r'[\u200b\u200c\u200d\ufeff]','',text).replace('\r\n','\n')
+    text=re.sub(r'\r[ \t]+(?=\d+:)',' ',text).replace('\r','\n')
+    text=text.replace('\t',' ').replace('**','').replace('__','')
+    stamp=r'(?:\d{1,3}\s*:\s*\d{1,2}\s*:\s*\d{1,2}|\d{1,4}\s*:\s*\d{1,2})(?:[.,]\d{1,3})?'
+    unit=r'(?:\d+\s*h\s*)?\d+\s*m(?:\s*\d+\s*s)?|\d+\s*s'
+    dot=r'\d{1,3}\.\d{2}(?:\.\d{2})?'
+    token=r'(?:'+stamp+'|'+unit+'|'+dot+')'
+    rx=re.compile(r'(?<![\d:])(?:'+token+r')(?![\d:])',re.I)
+    def sec(v):
+        v=re.sub(r'\s+','',v.lower())
+        if re.search('[hms]',v):
+            return sum(int(n)*{'h':3600,'m':60,'s':1}[u] for n,u in re.findall(r'(\d+)([hms])',v))
+        if ':' in v: v=re.split(r'[.,]',v)[0]; a=list(map(int,v.split(':')))
+        else: a=list(map(int,v.split('.')))
+        if len(a) not in (2,3) or a[-1]>=60 or (len(a)==3 and a[-2]>=60): return None
+        return sum(x*60**i for i,x in enumerate(reversed(a)))
+    def clean(v):
+        return v.strip(' \t-–—:|/;,.>→@')
+    def unwrap(v):
+        v=v.strip()
+        if len(v)>1 and {'(':')','[':']','{':'}','<':'>'}.get(v[0])==v[-1]: return v[1:-1].strip()
+        return v
+    lines=[re.sub(r'^\s*[•●▶►*🎵🎸🔥]+\s*','',x).strip() for x in text.splitlines() if x.strip()]
+    joined=[]; i=0
+    while i<len(lines):
+        a=lines[i]
+        if i+1<len(lines):
+            b=lines[i+1]
+            if (rx.fullmatch(unwrap(a)) and not rx.search(b)) or (not rx.search(a) and rx.fullmatch(unwrap(b))):
+                joined.append(a+' '+b); i+=2; continue
+        joined.append(a); i+=1
+    rows=[]
+    for line in joined:
+        # Split explicit separators before another complete timestamp or numbered entry.
+        chunks=re.split(r'\s*[/|;,]\s*(?=(?:[\[(<{]?'+token+r'|\d{1,3}[.)]?\s+\D))',line,flags=re.I)
+        # Also support title-last pairs separated by explicit delimiters.
+        if len(chunks)==1 and len(rx.findall(line))>1:
+            trial=re.split(r'\s+[/|;]\s+',line)
+            if len(trial)>1 and all(rx.search(t) for t in trial): chunks=trial
+        for chunk in chunks:
+            chunk=chunk.strip()
+            # Recognize a leading list index without confusing a timestamp.
+            numbered=re.match(r'^\s*(?:#?\d{1,3}[.)]|\[\d{1,3}\]|\(\d{1,3}\)|#\d{1,3}|[IVXLCDM]+\.)\s+',chunk)
+            if numbered: chunk=chunk[numbered.end():]
+            hits=list(rx.finditer(chunk))
+            if not hits: continue
+            first=hits[0]; prefix=chunk[:first.start()].strip(); tail=chunk[first.end():].strip()
+            leading=not prefix or prefix in ('(','[','{','<','@')
+            if leading:
+                # A contiguous range supplies only its start.
+                end=first.end()
+                if len(hits)>1 and re.fullmatch(r'\s*[-–—→]\s*',chunk[end:hits[1].start()]): end=hits[1].end()
+                remaining=chunk[end:].lstrip(')]}> ')
+                # Split multiple forward pairs, but not bracketed durations.
+                extra=[m for m in rx.finditer(remaining) if m.start()>0 and not remaining[:m.start()].rstrip().endswith(('(','[','{','Duration:','Length:'))]
+                if extra and not re.search(r'(?i)\b(?:duration|length)\b',remaining):
+                    starts=[(first.group(),0,0)]+[(m.group(),m.start(),m.end()) for m in extra]
+                    for j,(v,a,b) in enumerate(starts):
+                        title=clean(remaining[b:starts[j+1][1] if j+1<len(starts) else len(remaining)].lstrip(')]}> '))
+                        rows.append((sec(v),title))
+                else: rows.append((sec(first.group()),clean(remaining)))
+            else:
+                last=hits[-1]
+                if chunk[last.end():].strip() not in ('',')',']','}','>'): continue
+                title=clean(chunk[:last.start()].rstrip(' ([{<'))
+                # A range at the end uses its first timestamp.
+                v=last.group()
+                if len(hits)>1 and re.fullmatch(r'\s*[-–—→]\s*',chunk[hits[-2].end():last.start()]):
+                    v=hits[-2].group(); title=clean(chunk[:hits[-2].start()].rstrip(' ([{<'))
+                rows.append((sec(v),title))
+    valid=[(t,n) for t,n in rows if t is not None and n and (not duration or t<duration)]
+    # Strip plain numeric prefixes only when they form a coherent list.
+    nums=[re.match(r'^(\d{1,3})\s+(.+)$',n) for _,n in valid]
+    if len(nums)>=3 and all(nums) and all(int(b.group(1))==int(a.group(1))+1 for a,b in zip(nums,nums[1:])):
+        valid=[(t,m.group(2)) for (t,_),m in zip(valid,nums)]
+    result=[]; seen=set()
+    for t,n in valid:
+        if t in seen or (result and t<result[-1]['start']): continue
+        seen.add(t); result.append({'start':t,'title':close_brackets(n)})
+    return result if len(result)>=3 else []
 
 def extract(url,comments=False,limit=0):
     opts={'quiet':True,'no_warnings':True,'skip_download':True,'noplaylist':True}
