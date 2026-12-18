@@ -1,7 +1,7 @@
-name: "YTDL Manager"
-version: "1.0.10"
+name: "YT Concert Forge"
+version: "1.0.11"
 slug: "ytdl_manager"
-description: "Concert video downloader with queue, chapters and scheduler"
+description: "Concert downloader with smart chapter extraction, subtitles and scheduled downloads."
 arch:
   - amd64
 startup: application

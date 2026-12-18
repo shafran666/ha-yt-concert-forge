@@ -1,8 +1,8 @@
-![YTDL Manager banner](screenshots/banner.png)
+![YT Concert Forge banner](screenshots/banner.png)
 
-<img src="ytdl_manager/icon.png" alt="YTDL Manager app icon" width="120" />
+<img src="ytdl_manager/icon.png" alt="YT Concert Forge app icon" width="120" />
 
-# YTDL Manager
+# YT Concert Forge
 
 A self-hosted yt-dlp download manager for **Home Assistant OS**, designed for concert and long-form video collections.
 
@@ -10,9 +10,9 @@ A self-hosted yt-dlp download manager for **Home Assistant OS**, designed for co
 >
 > **Status:** experimental, AMD64-only. Test with short videos before relying on scheduling, retries, chapter embedding or large downloads.
 
-[![Add YTDL Manager to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fshafran666%2Fha-ytdl-manager)
+[![Add YT Concert Forge to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fshafran666%2Fha-ytdl-manager)
 
-![YTDL Manager dashboard](screenshots/YTDL_Manager.png)
+![YT Concert Forge dashboard](screenshots/YTDL_Manager.png)
 
 ## Features
 
@@ -48,7 +48,7 @@ Deno, FFmpeg and Python versions may change when the image is rebuilt because Al
 
 1. In Home Assistant go to **Settings > Apps > Install app > Repositories**.
 2. Add the URL of this repository.
-3. Find **YTDL Manager** in the added repository, select **Install**.
+3. Find **YT Concert Forge** in the added repository, select **Install**.
 4. Under **Configuration**, set `download_directory` to an existing, writable directory under `/media`.
 5. Start the app, then select **Open Web UI**.
 
@@ -80,11 +80,11 @@ Maintained by **[@shafran666](https://github.com/shafran666)**. Built on [yt-dlp
 
 ## License
 
-The original YTDL Manager project code is released under the MIT License. Third-party components retain their own licenses.
+The original YT Concert Forge project code is released under the MIT License. Third-party components retain their own licenses.
 
 ## ☕ Support the Project
 
-YTDL Manager is free and open-source software.
+YT Concert Forge is free and open-source software.
 
 If you enjoy using it and would like to support future development, you can buy me a coffee. Every contribution is appreciated!
 

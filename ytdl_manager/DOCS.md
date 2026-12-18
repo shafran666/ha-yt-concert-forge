@@ -1,7 +1,7 @@
-# YTDL Manager documentation
+# YT Concert Forge documentation
 
 ## Installation
-Add `https://github.com/shafran666/ha-ytdl-manager` in **Settings > Apps > Install app > Repositories**. Install YTDL Manager, configure a writable directory under `/media`, then start the app and open its Web UI.
+Add `https://github.com/shafran666/ha-ytdl-manager` in **Settings > Apps > Install app > Repositories**. Install YT Concert Forge, configure a writable directory under `/media`, then start the app and open its Web UI.
 
 ## Downloads
 Paste a direct HTTPS URL for a single video with both video and audio streams. Playlists, multi-video collections and audio-only content are not supported. Select video/audio quality and codec, and optionally subtitles. Source support depends on yt-dlp and the remote service.

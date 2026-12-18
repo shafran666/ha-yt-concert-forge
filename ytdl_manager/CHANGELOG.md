@@ -1,3 +1,20 @@
+## 1.0.11
+
+### Changed
+
+- Rebranded YTDL Manager to YT Concert Forge.
+- Updated the application name displayed in Home Assistant.
+- Updated the web interface and project documentation.
+- Clarified the application's focus on concert downloading,
+  chapter extraction and live music archiving.
+
+### Compatibility
+
+- Preserved the existing application slug: `ytdl_manager`.
+- Preserved the existing repository URL.
+- No queue or configuration migration is required by this release.
+- Existing API endpoints and storage structure remain unchanged.
+
 ## 1.0.10
 
 - Expand chapter parsing for title-first and timestamp-first lists, numbered entries, hour timestamps, ranges and mixed whitespace.

@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, unquote
 import yt_dlp
 
-VERSION='1.0.10'; ROOT=Path('/data'); ROOT.mkdir(exist_ok=True)
+VERSION='1.0.11'; ROOT=Path('/data'); ROOT.mkdir(exist_ok=True)
 OPTIONS=json.loads((ROOT/'options.json').read_text()) if (ROOT/'options.json').exists() else {}
 DEFAULT=Path(OPTIONS.get('download_directory','/media/downloads'))
 DB=ROOT/'jobs.json'; PREF=ROOT/'preferences.json'; UI=Path('/app/index.html'); TZ=ZoneInfo(os.environ.get('TZ','UTC'))
@@ -877,5 +877,5 @@ class Handler(BaseHTTPRequestHandler):
             else: self.reply(404,{'error':'Not found'})
         except RuntimeError as exc: self.reply(409,{'error':str(exc)})
         except Exception as exc: self.reply(400,{'error':str(exc)[:300]})
-print('YTDL Manager',VERSION,'ready; storage:',DEFAULT.is_dir(),flush=True)
+print('YT Concert Forge',VERSION,'ready; storage:',DEFAULT.is_dir(),flush=True)
 ThreadingHTTPServer(('0.0.0.0',8765),Handler).serve_forever()
