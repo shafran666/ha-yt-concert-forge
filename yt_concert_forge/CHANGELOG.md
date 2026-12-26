@@ -1,3 +1,42 @@
+## 1.0.13
+
+### Fixed
+
+- Download and finalize MKV files in persistent local staging.
+- Verify network publication using SHA-256 before and after
+  exposing the final destination file.
+- Prevent existing destination files from being overwritten.
+- Retain finalized local media after publication failures.
+- Persist publication checkpoints in the existing job history.
+- Integrate publication retry with the existing Resume now action.
+- Support legacy failed job states in Resume now.
+- Schedule bounded recovery after HTTP 416 range errors.
+- Preserve rejected partial files in local quarantine.
+- Check estimated local staging space before downloads.
+- Create destination folders during normal processing.
+- Monitor locally staged partial downloads.
+- Improve Pause state handling during worker processing.
+- Clean up verified local MKV files after successful publication.
+- Preserve additional subtitle sidecars in local staging.
+
+### Compatibility
+
+- Preserve the existing application slug and configuration.
+- Preserve the existing job history schema and preferences.
+- Preserve manual subtitle selection and chapter workflows.
+- Preserve the existing Resume now button.
+
+### Known limitations
+
+- Network storage integrity failures may prevent completion.
+- Legacy files without trusted checksums are not automatically
+  accepted as completed or overwritten.
+- Legacy partial downloads may require a fresh transfer.
+- Additional subtitle sidecars are retained locally when their
+  embedded status cannot be confirmed.
+- End-to-end runtime regression, YouTube and WDDISK tests,
+  Docker build and DEV installation were not run for this release.
+
 ## 1.0.12
 
 ### Added

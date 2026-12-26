@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, unquote
 import yt_dlp
 
-VERSION="1.0.12"; ROOT=Path('/data'); ROOT.mkdir(exist_ok=True)
+VERSION="1.0.13"; ROOT=Path('/data'); ROOT.mkdir(exist_ok=True)
 OPTIONS=json.loads((ROOT/'options.json').read_text()) if (ROOT/'options.json').exists() else {}
 DEFAULT=Path(OPTIONS.get('download_directory','/media/downloads'))
 DB=ROOT/'jobs.json'; PREF=ROOT/'preferences.json'; UI=Path('/app/index.html'); TZ=ZoneInfo(os.environ.get('TZ','UTC'))
@@ -46,7 +46,18 @@ def ytdl104_record_stages(jobs, timestamp):
 
 def save():
     ytdl104_record_stages(JOBS,now())
-    temp=DB.with_suffix('.tmp'); temp.write_text(json.dumps(JOBS[-MAX_JOBS:],ensure_ascii=False,indent=2)); temp.replace(DB)
+    with LOCK:
+        temp=DB.with_suffix('.tmp')
+        with temp.open('w', encoding='utf-8') as stream:
+            json.dump(JOBS[-MAX_JOBS:],stream,ensure_ascii=False,indent=2)
+            stream.flush()
+            os.fsync(stream.fileno())
+        temp.replace(DB)
+        fd=os.open(DB.parent,os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
 try:
     JOBS=json.loads(DB.read_text()) if DB.exists() else []
     for j in JOBS:
@@ -511,7 +522,7 @@ def friendly_download_error(text):
 def monitor_partial_files(job,stop):
     from pathlib import Path
     import shutil,time
-    folder=Path(job['directory'])/job['save_as']
+    folder = _forge_stage_dir(job["id"])
     stem=job['save_as']+'.'
     ids=[x for x in str(job.get('format_ids') or '').split('+') if x]
     highwater={fid:0 for fid in ids}
@@ -645,6 +656,253 @@ def without_subtitles(command):
         result.append(command[i]); i+=1
     return result
 
+
+
+import hashlib as _forge_hashlib
+import os as _forge_os
+import re as _forge_re
+import shutil as _forge_shutil
+import stat as _forge_stat
+import tempfile as _forge_tempfile
+from pathlib import Path as _ForgePath
+
+class ForgePublishError(RuntimeError):
+    pass
+
+def _forge_hash(path):
+    digest = _forge_hashlib.sha256()
+    with path.open('rb') as stream:
+        for block in iter(lambda: stream.read(4*1024*1024), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+def _forge_stage_dir(job_id):
+    jid = str(job_id)
+    if not _forge_re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', jid):
+        raise ForgePublishError('Invalid staging job ID')
+    return _ForgePath('/data/forge-local-stage') / jid
+
+def _forge_output_parent(parent):
+    base = parent.parent
+    if not base.is_absolute() or base.resolve(strict=True) != base or not base.is_dir():
+        raise ForgePublishError('Unsafe or missing output base')
+    if parent.is_symlink():
+        raise ForgePublishError('Output subdirectory is a symlink')
+    parent.mkdir(mode=0o700, exist_ok=True)
+    if parent.resolve(strict=True) != parent or not parent.is_dir():
+        raise ForgePublishError('Unsafe output subdirectory')
+    return parent
+
+def _forge_verified_publish(source, destination, expected=None):
+    source, destination = _ForgePath(source), _ForgePath(destination)
+    if source.resolve(strict=True) != source or not _forge_stat.S_ISREG(source.lstat().st_mode):
+        raise ForgePublishError('Local candidate is not a regular file')
+    parent = _forge_output_parent(destination.parent)
+    if not parent.is_absolute() or parent.resolve(strict=True) != parent or not parent.is_dir():
+        raise ForgePublishError('Unsafe or missing destination directory')
+    if source == destination or destination.suffix.lower() != '.mkv':
+        raise ForgePublishError('Unexpected publish paths')
+    actual = _forge_hash(source)
+    if expected is not None and actual != expected:
+        raise ForgePublishError('Local MKV SHA-256 mismatch')
+    expected = actual
+    if destination.is_symlink():
+        raise ForgePublishError('Destination is a symlink; not overwritten')
+    if destination.exists():
+        if not _forge_stat.S_ISREG(destination.lstat().st_mode) or _forge_hash(destination) != expected:
+            raise ForgePublishError('Destination already exists with different content; not overwritten')
+        return destination
+    fd, tempname = _forge_tempfile.mkstemp(prefix='.forge-', suffix='.uploading', dir=parent)
+    temp = _ForgePath(tempname)
+    try:
+        with _forge_os.fdopen(fd,'wb') as out, source.open('rb') as inp:
+            _forge_shutil.copyfileobj(inp, out, 4*1024*1024)
+            out.flush(); _forge_os.fsync(out.fileno())
+        if _forge_hash(temp) != expected:
+            raise ForgePublishError('Destination readback SHA-256 mismatch; MKV not published')
+        try:
+            _forge_os.link(temp, destination, follow_symlinks=False)
+        except FileExistsError as exc:
+            raise ForgePublishError('Destination appeared during publish; not overwritten') from exc
+        except OSError as exc:
+            raise ForgePublishError(f'No-clobber publish unavailable: {exc.strerror}') from exc
+        if _forge_hash(destination) != expected:
+            raise ForgePublishError('Published MKV failed readback; inspect destination, local MKV retained')
+        return destination
+    finally:
+        temp.unlink(missing_ok=True)
+
+def _forge_stage_output(original, job_id):
+    original = _ForgePath(original)
+    if not original.is_absolute() or not _forge_re.fullmatch(r'[0-9a-f-]{36}', str(job_id)):
+        raise ForgePublishError('Unexpected output template or job identifier')
+    root = _ForgePath('/data/forge-local-stage')
+    root.mkdir(mode=0o700, exist_ok=True)
+    directory = _forge_stage_dir(job_id)
+    directory.mkdir(mode=0o700, exist_ok=True)
+    if directory.resolve(strict=True) != directory:
+        raise ForgePublishError('Unexpected local staging path')
+    if _forge_shutil.disk_usage(directory).free < 2*1024**3:
+        raise ForgePublishError('Less than 2 GiB free in local staging; download not started')
+    return str(directory / original.name)
+
+
+def _forge_resume_publication(job, destination):
+    checkpoint = job.get('publish_checkpoint')
+    if not checkpoint:
+        return False
+
+    local = _forge_stage_dir(job['id']) / destination.name
+
+    if checkpoint.get('source') != str(local):
+        raise ForgePublishError('Invalid publication checkpoint source')
+
+    if checkpoint.get('destination') != str(destination):
+        raise ForgePublishError('Invalid publication checkpoint destination')
+
+    expected = checkpoint.get('sha256', '')
+
+    if not re.fullmatch(r'[0-9a-f]{64}', expected):
+        raise ForgePublishError('Invalid publication checkpoint SHA-256')
+
+    if destination.is_symlink():
+        raise ForgePublishError('Destination is a symlink')
+
+    if destination.exists():
+        if not destination.is_file() or _forge_hash(destination) != expected:
+            raise ForgePublishError(
+                'Destination conflict; existing file retained'
+            )
+    else:
+        if not local.is_file() or local.is_symlink():
+            raise ForgePublishError('Checkpoint MKV is missing')
+
+        if local.stat().st_size != checkpoint.get('size'):
+            raise ForgePublishError('Checkpoint MKV size mismatch')
+
+        with LOCK:
+            if job.get('state') in ('cancelled', 'cancelling'):
+                raise RuntimeError('Cancelled by user')
+            job.update(
+                state='processing',
+                message='Resuming verified publication',
+                updated=now()
+            )
+            save()
+
+        _forge_verified_publish(local, destination, expected)
+
+    with LOCK:
+        if job.get('state') in ('cancelled', 'cancelling'):
+            raise RuntimeError('Cancelled by user')
+
+        checkpoint['state'] = 'completed'
+        size = checkpoint['size']
+
+        job.update(
+            state='completed',
+            progress=100,
+            message='Completed; publication verified',
+            final_size_bytes=size,
+            downloaded_mb=round(size/1000000,1),
+            total_mb=round(size/1000000,1),
+            chapters_embedded=checkpoint.get('chapters_embedded',False),
+            subtitles_embedded=checkpoint.get('subtitles_embedded',False),
+            finished=now(),
+            updated=now(),
+            next_retry=None
+        )
+        save()
+
+    return True
+
+
+
+def _forge_check_local_space(directory, total_mb):
+    free = _forge_shutil.disk_usage(directory).free
+    reserve = 1024**3
+    estimate = int(float(total_mb or 0) * 1000000)
+    existing = sum(
+        item.stat().st_size
+        for item in Path(directory).iterdir()
+        if item.is_file() and not item.is_symlink()
+    )
+    required = (
+        max(estimate, estimate * 2 - existing) + reserve
+        if estimate
+        else 2 * 1024**3
+    )
+    if free < required:
+        raise ForgePublishError(
+            f'Insufficient local disk space: '
+            f'{free // 1048576} MiB free; '
+            f'{required // 1048576} MiB required'
+        )
+
+
+def _forge_http416(message):
+    value = str(message or '').lower()
+    return (
+        'http error 416' in value
+        or 'requested range not satisfiable' in value
+        or 'range not satisfiable' in value
+    )
+
+
+def _forge_quarantine_partial_files(job):
+    directory = _forge_stage_dir(job['id'])
+    if not directory.exists():
+        return 0
+
+    if directory.resolve(strict=True) != directory:
+        raise ForgePublishError('Unsafe staging directory')
+
+    quarantine = directory / (
+        '.range-recovery-' + uuid.uuid4().hex
+    )
+    quarantine.mkdir(mode=0o700)
+
+    moved = 0
+    prefix = job['save_as'] + '.'
+
+    for item in directory.iterdir():
+        if item.is_symlink() or not item.is_file():
+            continue
+        if not item.name.startswith(prefix):
+            continue
+        if '.part' in item.name or item.name.endswith('.ytdl'):
+            item.rename(quarantine / item.name)
+            moved += 1
+
+    return moved
+
+
+def _forge_cleanup_completed(job, local):
+    checkpoint = job.get('publish_checkpoint') or {}
+
+    if checkpoint.get('state') != 'completed':
+        return
+
+    if checkpoint.get('source') != str(local):
+        return
+
+    if local.parent != _forge_stage_dir(job['id']):
+        return
+
+    if local.is_symlink() or not local.is_file():
+        return
+
+    try:
+        if local.stat().st_size != checkpoint.get('size'):
+            return
+        if _forge_hash(local) != checkpoint.get('sha256'):
+            return
+        local.unlink()
+        print('Verified local MKV cleaned up', flush=True)
+    except OSError as exc:
+        print('Local cleanup deferred:', exc, flush=True)
+
+
 def worker(job):
     try:
         folder=allowed_dir(job['directory'])
@@ -655,10 +913,21 @@ def worker(job):
             raise RuntimeError('Insufficient disk space')
 
         with LOCK:
-            if job['state']=='cancelled': return
+            if job['state'] in ('cancelled','cancelling'): raise RuntimeError('Cancelled by user')
             job.update(state='downloading',message='Starting download',updated=now()); save()
         # YTDL104_DUPLICATE_STATUS_VERIFIED
         existing=folder/job['save_as']/(job['save_as']+'.mkv')
+        if _forge_resume_publication(job, existing):
+            _forge_cleanup_completed(
+                job, _forge_stage_dir(job['id']) / existing.name
+            )
+            return
+        if job.get('resume_requested') and (existing.exists() or existing.is_symlink()):
+            raise ForgePublishError(
+                'Legacy destination has no trusted SHA-256; retained without overwrite'
+            )
+        if existing.is_symlink():
+            raise ForgePublishError('Destination is a symlink')
         if existing.is_file() and existing.stat().st_size>0:
             ytdl104_validate_mkv(existing)
             with LOCK:
@@ -666,8 +935,22 @@ def worker(job):
                 save()
             return
         out=str(folder/job['save_as']/(job['save_as']+'.%(ext)s'))
+        if job.get('range_recovery_pending'):
+            _forge_quarantine_partial_files(job)
+            with LOCK:
+                job['range_recovery_pending']=False
+                job['progress']=0
+                job['downloaded_mb']=0.0
+                save()
+
         selected_format=video_format(job)
         with LOCK: job['format_ids']=selected_format; job['message']='Downloading video'; job['total_mb']=estimate_job_size(job,job.pop('_format_info',{})); job['downloaded_mb']=0.0; save()
+        # DEV candidate: download and finalization use local per-job staging.
+        _forge_target = _ForgePath(out).parent
+        out = _forge_stage_output(out, job["id"])
+        _forge_check_local_space(
+            Path(out).parent, job.get('total_mb')
+        )
         sidecars_before=ytdl104_sidecar_snapshot(Path(out).parent, job['save_as'])
         cmd=['python3','-m','yt_dlp','--newline','--continue','--no-playlist','--js-runtimes','deno','--no-write-thumbnail','--merge-output-format','mkv','--remux-video','mkv','-f',selected_format,'-o',out,'--print','after_move:filepath:%(filepath)s','--progress-template','download:YTDL_PROGRESS:%(progress.downloaded_bytes)s:%(progress.total_bytes)s:%(progress.total_bytes_estimate)s:%(progress.speed)s:%(progress.eta)s']
         if job['subtitle']!='None': cmd+=['--write-subs','--sub-langs',job['subtitle'],'--embed-subs']
@@ -764,21 +1047,86 @@ def worker(job):
         if not final or not ytdl104_validate_mkv(final):
             raise RuntimeError('Final MKV validation failed')
         removed_sidecars=ytdl104_cleanup_embedded_sidecars(final,sidecars_before) if final else []
+        # DEV candidate: only verified MKV publication may reach completion.
+        _forge_local = _ForgePath(final)
+        if _forge_local.parent != _ForgePath(out).parent:
+            raise ForgePublishError("MKV is outside local staging")
+        retained_sidecars = [
+            p.name for p in _forge_local.parent.iterdir()
+            if p.is_file() and not p.is_symlink()
+            and p.name.startswith(job['save_as']+'.')
+            and p.suffix.lower() in YTDL104_SUB_EXTS
+        ]
+
         with LOCK:
-            if final and Path(final).is_file():
-                final_bytes=Path(final).stat().st_size
-                final_mb=round(final_bytes/1000000,1)
-                job['final_size_bytes']=final_bytes
-                job['downloaded_mb']=final_mb
-                job['total_mb']=final_mb
-                job['message']='Completed'
-            job['removed_subtitle_sidecars']=removed_sidecars
-            job.update(state='completed',progress=100,message='Completed' if not job['chapters'] or chapter_embedded else 'Completed; chapters could not be embedded',finished=now(),updated=now(),subtitles_embedded=(subtitles_seen and not job.get('subtitle_failed')),chapters_embedded=chapter_embedded,next_retry=None); save()
+            job['retained_subtitle_sidecars'] = retained_sidecars
+            job['saved_subtitles'] = actual_subtitles
+            job['removed_subtitle_sidecars'] = removed_sidecars
+            save()
+
+        if retained_sidecars:
+            print(
+                'Extra subtitle sidecars retained in local staging',
+                flush=True
+            )
+
+        if job.get('subtitle') != 'None' and not actual_subtitles:
+            with LOCK:
+                job['subtitle_failed'] = True
+                job['subtitle_error'] = (
+                    'No embedded subtitle tracks verified'
+                )
+                save()
+        if _forge_local.is_symlink() or _forge_local.resolve() != _forge_local:
+            raise ForgePublishError('Unsafe local MKV path')
+
+        destination = _forge_target / _forge_local.name
+
+        with LOCK:
+            if job.get('state') in ('cancelled', 'cancelling'):
+                raise RuntimeError('Cancelled by user')
+            job.update(
+                state='processing',
+                message='Preparing verified publication',
+                updated=now()
+            )
+            save()
+
+        with _forge_local.open('rb') as stream:
+            os.fsync(stream.fileno())
+
+        expected = _forge_hash(_forge_local)
+
+        with LOCK:
+            job['publish_checkpoint'] = {
+                'state': 'publish_pending',
+                'source': str(_forge_local),
+                'destination': str(destination),
+                'sha256': expected,
+                'size': _forge_local.stat().st_size,
+                'chapters_embedded': chapter_embedded,
+                'subtitles_embedded': bool(actual_subtitles)
+            }
+            save()
+
+        _forge_resume_publication(job, destination)
+        _forge_cleanup_completed(job, _forge_local)
+        return
+        # Keep the local MKV until queue and cleanup semantics are reviewed.
     except Exception as exc:
         with LOCK:
             cancelled=job.get('state')=='cancelling' or str(exc)=='Cancelled by user'
             retry_count=job.get('retries',0)
             if cancelled: job.update(state='cancelled',message='Cancelled',next_retry=None)
+            elif _forge_http416(str(exc)) and not job.get('range_recovery_attempted'):
+                job['range_recovery_attempted']=True
+                job['range_recovery_pending']=True
+                job.update(
+                    state='retry_wait',
+                    message='HTTP 416: scheduled fresh range recovery',
+                    next_retry=(datetime.now(timezone.utc)+timedelta(minutes=5)).isoformat(),
+                    retries=retry_count+1
+                )
             elif retry_count<3 and ytdl104_transient_error(str(exc)): job.update(state='retry_wait',message=str(exc)[:200],next_retry=(datetime.now(timezone.utc)+timedelta(minutes=5)).isoformat(),retries=retry_count+1)
             else: job.update(state='interrupted',message=str(exc)[:200],next_retry=None)
             job.update(updated=now(),finished=now()); save()
@@ -963,8 +1311,8 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/cancel':
                 with LOCK:
                     job=next((j for j in JOBS if j['id']==data.get('id')),None)
-                    if not job or job['state'] not in RUNNING|{'scheduled','retry_wait'}: raise ValueError('Job not cancellable')
-                    proc=ACTIVE.get(job['id']); job['state']='cancelling' if proc else 'cancelled'; job['next_retry']=None; save()
+                    if not job or job['state'] not in RUNNING|{'queued','scheduled','retry_wait'}: raise ValueError('Job not cancellable')
+                    proc=ACTIVE.get(job['id']); job['state']='cancelling' if job['state'] in RUNNING else 'cancelled'; job['next_retry']=None; save()
                 if proc and proc.poll() is None: os.killpg(proc.pid,signal.SIGTERM)
                 self.reply(200,{'ok':True})
             elif path=='/reorder':
@@ -993,8 +1341,8 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/resume':
                 with LOCK:
                     job=next((j for j in JOBS if j['id']==data.get('id')),None)
-                    if not job or job['state'] not in ('interrupted','cancelled','retry_wait'): raise ValueError('Cannot resume')
-                    job.update(state='queued',next_retry=None,retries=0,message='Queued to resume',finished=None); save()
+                    if not job or job['id'] in ACTIVE or job['state'] not in ('failed','interrupted','cancelled','retry_wait'): raise ValueError('Cannot resume')
+                    job.update(state='queued',next_retry=None,retries=0,message='Queued to resume',finished=None,resume_requested=True); save()
                 self.reply(202,{'ok':True})
             else: self.reply(404,{'error':'Not found'})
         except RuntimeError as exc: self.reply(409,{'error':str(exc)})
