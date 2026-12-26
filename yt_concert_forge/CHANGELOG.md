@@ -34,7 +34,7 @@
 - Legacy partial downloads may require a fresh transfer.
 - Additional subtitle sidecars are retained locally when their
   embedded status cannot be confirmed.
-- End-to-end runtime regression, YouTube and WDDISK tests,
+- End-to-end runtime regression, YouTube and network storage tests,
   Docker build and DEV installation were not run for this release.
 
 ## 1.0.12
