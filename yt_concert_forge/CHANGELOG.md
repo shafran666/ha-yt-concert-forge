@@ -1,3 +1,40 @@
+## 1.0.14
+
+### Fixed
+
+- Retry temporary network publication failures without
+  downloading an already finalized local MKV again.
+- Limit automatic publication retries to three attempts
+  with a five-minute interval.
+- Reuse eligible existing video and audio streams when
+  explicitly resuming an unfinished legacy job.
+- Finalize recovered media locally using stream copying.
+- Restore the selected chapter metadata during recovery.
+- Validate recovered media duration, stream types and
+  chapter metadata before publication.
+- Preserve existing source files and destination files.
+- Report publication progress in actual transferred bytes.
+- Improve publication-stage messages and worker error logging.
+- Enable explicit yt-dlp progress reporting.
+
+### Compatibility
+
+- No migration or reprocessing of completed downloads.
+- Preserve the existing application slug and job history.
+- Preserve the existing Resume now action.
+- Preserve manually authored subtitle selection.
+
+### Known limitations
+
+- Network storage integrity failures can still prevent completion.
+- Existing conflicting destination files are preserved and
+  are not automatically overwritten or removed.
+- Legacy recovery requires identifiable, usable media streams.
+- Jobs with requested subtitles may require a new download
+  when safe recovery cannot preserve those subtitles.
+- Full YouTube, network storage and installed runtime tests
+  were not run for this release.
+
 ## 1.0.13
 
 ### Fixed

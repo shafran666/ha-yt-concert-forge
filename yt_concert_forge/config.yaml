@@ -1,5 +1,5 @@
 name: "YT Concert Forge"
-version: "1.0.13"
+version: "1.0.14"
 slug: "yt_concert_forge"
 description: "Concert downloader with smart chapter extraction, subtitles and scheduled downloads."
 arch:

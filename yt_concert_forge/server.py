@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, unquote
 import yt_dlp
 
-VERSION="1.0.13"; ROOT=Path('/data'); ROOT.mkdir(exist_ok=True)
+VERSION="1.0.14"; ROOT=Path('/data'); ROOT.mkdir(exist_ok=True)
 OPTIONS=json.loads((ROOT/'options.json').read_text()) if (ROOT/'options.json').exists() else {}
 DEFAULT=Path(OPTIONS.get('download_directory','/media/downloads'))
 DB=ROOT/'jobs.json'; PREF=ROOT/'preferences.json'; UI=Path('/app/index.html'); TZ=ZoneInfo(os.environ.get('TZ','UTC'))
@@ -693,44 +693,182 @@ def _forge_output_parent(parent):
         raise ForgePublishError('Unsafe output subdirectory')
     return parent
 
-def _forge_verified_publish(source, destination, expected=None):
-    source, destination = _ForgePath(source), _ForgePath(destination)
-    if source.resolve(strict=True) != source or not _forge_stat.S_ISREG(source.lstat().st_mode):
-        raise ForgePublishError('Local candidate is not a regular file')
-    parent = _forge_output_parent(destination.parent)
-    if not parent.is_absolute() or parent.resolve(strict=True) != parent or not parent.is_dir():
-        raise ForgePublishError('Unsafe or missing destination directory')
-    if source == destination or destination.suffix.lower() != '.mkv':
-        raise ForgePublishError('Unexpected publish paths')
+
+def _forge_verified_publish(source, destination,
+                            expected=None, job=None):
+    source = Path(source)
+    destination = Path(destination)
+
+    if (
+        source.is_symlink()
+        or not source.is_file()
+        or source.resolve(strict=True) != source
+    ):
+        raise ForgePublishError(
+            'Unsafe local MKV source'
+        )
+
+    parent = _forge_output_parent(
+        destination.parent
+    )
+
+    if source == destination:
+        raise ForgePublishError(
+            'Source equals destination'
+        )
+
+    if destination.suffix.lower() != '.mkv':
+        raise ForgePublishError(
+            'Invalid publication extension'
+        )
+
+    if job is not None:
+        _forge_report_stage(
+            job, 'Verifying local MKV'
+        )
+
     actual = _forge_hash(source)
+
     if expected is not None and actual != expected:
-        raise ForgePublishError('Local MKV SHA-256 mismatch')
+        raise ForgePublishError(
+            'Local MKV SHA-256 mismatch'
+        )
+
     expected = actual
+    total = source.stat().st_size
+
     if destination.is_symlink():
-        raise ForgePublishError('Destination is a symlink; not overwritten')
+        raise ForgePublishError(
+            'Destination is a symlink'
+        )
+
     if destination.exists():
-        if not _forge_stat.S_ISREG(destination.lstat().st_mode) or _forge_hash(destination) != expected:
-            raise ForgePublishError('Destination already exists with different content; not overwritten')
-        return destination
-    fd, tempname = _forge_tempfile.mkstemp(prefix='.forge-', suffix='.uploading', dir=parent)
-    temp = _ForgePath(tempname)
-    try:
-        with _forge_os.fdopen(fd,'wb') as out, source.open('rb') as inp:
-            _forge_shutil.copyfileobj(inp, out, 4*1024*1024)
-            out.flush(); _forge_os.fsync(out.fileno())
-        if _forge_hash(temp) != expected:
-            raise ForgePublishError('Destination readback SHA-256 mismatch; MKV not published')
-        try:
-            _forge_os.link(temp, destination, follow_symlinks=False)
-        except FileExistsError as exc:
-            raise ForgePublishError('Destination appeared during publish; not overwritten') from exc
-        except OSError as exc:
-            raise ForgePublishError(f'No-clobber publish unavailable: {exc.strerror}') from exc
+        if not destination.is_file():
+            raise ForgePublishError(
+                'Destination is not a regular file'
+            )
+
         if _forge_hash(destination) != expected:
-            raise ForgePublishError('Published MKV failed readback; inspect destination, local MKV retained')
+            raise ForgePublishError(
+                'Destination conflict; existing file retained'
+            )
+
         return destination
+
+    fd, tempname = _forge_tempfile.mkstemp(
+        prefix='.forge-',
+        suffix='.uploading',
+        dir=parent
+    )
+
+    temp = Path(tempname)
+
+    copied = 0
+    last_update = 0.0
+
+    try:
+        with os.fdopen(fd, 'wb') as out, source.open('rb') as inp:
+            while True:
+                if job is not None:
+                    _forge_assert_running(job)
+
+                block = inp.read(4 * 1024 * 1024)
+
+                if not block:
+                    break
+
+                out.write(block)
+                copied += len(block)
+
+                current = time.monotonic()
+
+                if (
+                    job is not None
+                    and current - last_update >= 3
+                ):
+                    _forge_report_stage(
+                        job,
+                        f'Publishing MKV: '
+                        f'{copied/1000000:.1f} / '
+                        f'{total/1000000:.1f} MB',
+                        copied,
+                        total
+                    )
+
+                    last_update = current
+
+            out.flush()
+
+            if job is not None:
+                _forge_report_stage(
+                    job,
+                    'Flushing network storage',
+                    copied,
+                    total
+                )
+
+            os.fsync(out.fileno())
+
+        if job is not None:
+            _forge_report_stage(
+                job,
+                'Verifying temporary destination'
+            )
+
+        if _forge_hash(temp) != expected:
+            raise ForgeRetryablePublicationError(
+                'Temporary destination SHA-256 mismatch'
+            )
+
+        if job is not None:
+            _forge_assert_running(job)
+
+        try:
+            os.link(
+                temp,
+                destination,
+                follow_symlinks=False
+            )
+
+        except FileExistsError as exc:
+            raise ForgePublishError(
+                'Destination appeared; not overwritten'
+            ) from exc
+
+        except OSError as exc:
+            raise ForgePublishError(
+                'No-clobber publish unavailable: '
+                + str(exc)
+            ) from exc
+
+        if job is not None:
+            _forge_report_stage(
+                job,
+                'Verifying final destination'
+            )
+
+        if _forge_hash(destination) != expected:
+            raise ForgePublishError(
+                'Final destination SHA-256 mismatch; '
+                'local MKV and destination retained'
+            )
+
+        return destination
+
+    except OSError as exc:
+        raise ForgeRetryablePublicationError(
+            'Network publication I/O error: ' + str(exc)
+        ) from exc
+
     finally:
-        temp.unlink(missing_ok=True)
+        try:
+            temp.unlink(missing_ok=True)
+        except OSError as exc:
+            print(
+                'Temporary publication cleanup deferred:',
+                exc,
+                flush=True
+            )
 
 def _forge_stage_output(original, job_id):
     original = _ForgePath(original)
@@ -790,7 +928,7 @@ def _forge_resume_publication(job, destination):
             )
             save()
 
-        _forge_verified_publish(local, destination, expected)
+        _forge_verified_publish(local, destination, expected, job)
 
     with LOCK:
         if job.get('state') in ('cancelled', 'cancelling'):
@@ -903,6 +1041,517 @@ def _forge_cleanup_completed(job, local):
         print('Local cleanup deferred:', exc, flush=True)
 
 
+
+class ForgeRetryablePublicationError(ForgePublishError):
+    pass
+
+
+def _forge_assert_running(job):
+    with LOCK:
+        if job.get('state') in ('cancelled', 'cancelling'):
+            raise RuntimeError('Cancelled by user')
+
+
+def _forge_report_stage(job, message, done=None, total=None):
+    with LOCK:
+        _forge_assert_running(job)
+
+        job['state'] = 'processing'
+        job['message'] = message
+        job['updated'] = now()
+
+        if done is not None:
+            job['publication_bytes'] = int(done)
+
+        if total is not None:
+            job['publication_total_bytes'] = int(total)
+
+        save()
+
+    print(
+        'FORGE_STAGE:',
+        job.get('id'),
+        message,
+        done,
+        total,
+        flush=True
+    )
+
+
+def _forge_probe_media(path):
+    path = Path(path)
+
+    if (
+        path.is_symlink()
+        or not path.is_file()
+        or path.stat().st_size <= 0
+    ):
+        raise ForgePublishError(
+            'Invalid recovery media file'
+        )
+
+    result = subprocess.run(
+        [
+            'ffprobe',
+            '-v', 'error',
+            '-show_streams',
+            '-show_format',
+            '-show_chapters',
+            '-of', 'json',
+            str(path)
+        ],
+        capture_output=True,
+        text=True,
+        timeout=90
+    )
+
+    if result.returncode:
+        raise ForgePublishError(
+            'Recovery FFprobe failed: '
+            + result.stderr[-300:]
+        )
+
+    return json.loads(result.stdout)
+
+
+def _forge_media_types(metadata):
+    return {
+        x.get('codec_type')
+        for x in metadata.get('streams', [])
+    }
+
+
+def _forge_duration_matches(job, metadata):
+    expected = float(job.get('duration') or 0)
+
+    try:
+        actual = float(
+            metadata.get('format', {}).get('duration') or 0
+        )
+    except (TypeError, ValueError):
+        return False
+
+    if expected <= 0 or actual <= 0:
+        return False
+
+    return abs(expected - actual) <= max(
+        5.0, expected * 0.005
+    )
+
+
+def _forge_verify_local_recovery(job, path):
+    metadata = _forge_probe_media(path)
+
+    if not {'video', 'audio'} <= _forge_media_types(metadata):
+        raise ForgePublishError(
+            'Recovered media lacks video or audio'
+        )
+
+    if not _forge_duration_matches(job, metadata):
+        raise ForgePublishError(
+            'Recovered media duration mismatch'
+        )
+
+    if 'matroska' not in metadata.get(
+        'format', {}
+    ).get('format_name', ''):
+        raise ForgePublishError(
+            'Recovered output is not Matroska'
+        )
+
+    expected = job.get('chapters') or []
+    chapters = metadata.get('chapters') or []
+
+    if expected:
+        if len(chapters) != len(expected):
+            raise ForgePublishError(
+                'Recovered chapter count mismatch'
+            )
+
+        for actual, wanted in zip(chapters, expected):
+            actual_start = float(
+                actual.get('start_time') or 0
+            )
+
+            if abs(actual_start - wanted['start']) > 1:
+                raise ForgePublishError(
+                    'Recovered chapter timing mismatch'
+                )
+
+            actual_title = (
+                actual.get('tags') or {}
+            ).get('title', '')
+
+            if actual_title != wanted['title']:
+                raise ForgePublishError(
+                    'Recovered chapter title mismatch'
+                )
+
+    if job.get('subtitle', 'None') != 'None':
+        if 'subtitle' not in _forge_media_types(metadata):
+            raise ForgePublishError(
+                'Recovery would lose requested subtitles'
+            )
+
+    return metadata
+
+
+def _forge_safe_recovery_inputs(job, directory):
+    directory = Path(directory)
+
+    if not directory.is_dir() or directory.is_symlink():
+        return []
+
+    if directory.resolve(strict=True) != directory:
+        return []
+
+    name = job['save_as']
+
+    if not name or Path(name).name != name:
+        raise ForgePublishError(
+            'Invalid recovery output name'
+        )
+
+    formats = str(
+        job.get('format_ids') or ''
+    ).split('+')
+
+    formats = [
+        item for item in formats
+        if re.fullmatch(r'[A-Za-z0-9_-]+', item)
+    ]
+
+    if not formats:
+        return []
+
+    candidates = []
+
+    for item in directory.iterdir():
+        if item.is_symlink() or not item.is_file():
+            continue
+
+        if item.suffix.lower() not in (
+            '.mp4', '.webm', '.m4a', '.mkv',
+            '.opus', '.aac'
+        ):
+            continue
+
+        if '.part' in item.name or '.temp.' in item.name:
+            continue
+
+        for fid in formats:
+            if item.name == (
+                name + '.f' + fid + item.suffix
+            ):
+                candidates.append(item)
+                break
+
+    return candidates
+
+
+def _forge_copy_recovery_input(job, source, destination):
+    source = Path(source)
+    destination = Path(destination)
+
+    if source.is_symlink() or not source.is_file():
+        raise ForgePublishError(
+            'Unsafe recovery source'
+        )
+
+    if destination.exists() or destination.is_symlink():
+        raise ForgePublishError(
+            'Recovery copy destination already exists'
+        )
+
+    before = source.stat()
+    copied = 0
+    digest = _forge_hashlib.sha256()
+
+    with source.open('rb') as inp, destination.open('xb') as out:
+        for block in iter(
+            lambda: inp.read(4 * 1024 * 1024),
+            b''
+        ):
+            _forge_assert_running(job)
+
+            out.write(block)
+            digest.update(block)
+            copied += len(block)
+
+        out.flush()
+        os.fsync(out.fileno())
+
+    after = source.stat()
+
+    if (
+        before.st_size != after.st_size
+        or before.st_mtime_ns != after.st_mtime_ns
+        or copied != before.st_size
+    ):
+        raise ForgePublishError(
+            'Recovery input changed during copy'
+        )
+
+    if _forge_hash(destination) != digest.hexdigest():
+        raise ForgePublishError(
+            'Local recovery copy verification failed'
+        )
+
+    return destination
+
+
+def _forge_recover_legacy_streams(job, folder):
+    if not job.get('resume_requested'):
+        return None
+
+    if job.get('publish_checkpoint'):
+        return None
+
+    if job.get('subtitle', 'None') != 'None':
+        return None
+
+    source_dir = Path(folder) / job['save_as']
+    candidates = _forge_safe_recovery_inputs(
+        job, source_dir
+    )
+
+    if not candidates:
+        return None
+
+    video = None
+    audio = None
+    combined = None
+
+    for candidate in candidates:
+        try:
+            metadata = _forge_probe_media(candidate)
+        except Exception:
+            continue
+
+        if not _forge_duration_matches(job, metadata):
+            continue
+
+        kinds = _forge_media_types(metadata)
+
+        if {'video', 'audio'} <= kinds:
+            combined = candidate
+
+        elif 'video' in kinds:
+            video = candidate
+
+        elif 'audio' in kinds:
+            audio = candidate
+
+    inputs = (
+        [combined]
+        if combined
+        else [video, audio]
+        if video and audio
+        else []
+    )
+
+    if not inputs:
+        return None
+
+    root = _forge_stage_dir(job['id'])
+    root.mkdir(parents=True, exist_ok=True)
+
+    if root.resolve(strict=True) != root:
+        raise ForgePublishError(
+            'Unsafe recovery staging path'
+        )
+
+    total = sum(item.stat().st_size for item in inputs)
+
+    free = _forge_shutil.disk_usage(root).free
+
+    if free < total * 2 + 1024**3:
+        raise ForgePublishError(
+            'Insufficient local space for recovery'
+        )
+
+    recovery = root / (
+        '.legacy-recovery-' + uuid.uuid4().hex
+    )
+
+    recovery.mkdir(mode=0o700)
+
+    _forge_report_stage(
+        job, 'Recovering existing media'
+    )
+
+    local_inputs = []
+
+    for index, item in enumerate(inputs):
+        local = recovery / (
+            str(index) + item.suffix
+        )
+
+        _forge_copy_recovery_input(
+            job, item, local
+        )
+
+        local_inputs.append(local)
+
+    output = recovery / 'recovered.mkv'
+
+    command = [
+        'ffmpeg',
+        '-nostdin',
+        '-n',
+        '-v', 'error'
+    ]
+
+    for local in local_inputs:
+        command += ['-i', str(local)]
+
+    chapters = job.get('chapters') or []
+    metadata_path = None
+
+    if chapters:
+        metadata_path = ffmetadata(job)
+
+        metadata_index = len(local_inputs)
+
+        command += [
+            '-i', str(metadata_path)
+        ]
+
+    if len(local_inputs) == 2:
+        command += [
+            '-map', '0:v:0',
+            '-map', '1:a:0'
+        ]
+
+    else:
+        command += [
+            '-map', '0:v:0',
+            '-map', '0:a:0'
+        ]
+
+    if chapters:
+        command += [
+            '-map_metadata', '-1',
+            '-map_chapters', str(metadata_index)
+        ]
+
+    else:
+        command += [
+            '-map_chapters', '-1'
+        ]
+
+    command += [
+        '-c', 'copy',
+        str(output)
+    ]
+
+    _forge_report_stage(
+        job,
+        'Merging existing media and embedding chapters'
+    )
+
+    with LOCK:
+        _forge_assert_running(job)
+
+        process = subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True
+        )
+
+        ACTIVE[job['id']] = process
+
+    try:
+        _, stderr = process.communicate()
+
+        _forge_assert_running(job)
+
+        if process.returncode:
+            raise ForgePublishError(
+                'Legacy recovery failed: '
+                + stderr[-300:]
+            )
+
+    finally:
+        with LOCK:
+            if ACTIVE.get(job['id']) is process:
+                ACTIVE.pop(job['id'], None)
+
+        if metadata_path is not None:
+            metadata_path.unlink(missing_ok=True)
+
+    _forge_verify_local_recovery(job, output)
+
+    final = root / (job['save_as'] + '.mkv')
+
+    if final.exists() or final.is_symlink():
+        raise ForgePublishError(
+            'Existing local MKV retained without overwrite'
+        )
+
+    os.link(output, final)
+    output.unlink()
+
+    for local in local_inputs:
+        local.unlink(missing_ok=True)
+
+    try:
+        recovery.rmdir()
+    except OSError:
+        pass
+
+    print(
+        'FORGE_LEGACY_RECOVERY_COMPLETE:',
+        job.get('id'),
+        final.stat().st_size,
+        flush=True
+    )
+
+    return final
+
+
+def _forge_create_publication_checkpoint(job, local, destination,
+                                         chapter_embedded,
+                                         subtitles_embedded):
+    local = Path(local)
+    destination = Path(destination)
+
+    _forge_assert_running(job)
+
+    if (
+        local.is_symlink()
+        or not local.is_file()
+        or local.resolve(strict=True) != local
+        or local.parent != _forge_stage_dir(job['id'])
+    ):
+        raise ForgePublishError(
+            'Unsafe local publication source'
+        )
+
+    with local.open('rb') as stream:
+        os.fsync(stream.fileno())
+
+    expected = _forge_hash(local)
+
+    with LOCK:
+        _forge_assert_running(job)
+
+        job['publish_checkpoint'] = {
+            'state': 'publish_pending',
+            'source': str(local),
+            'destination': str(destination),
+            'sha256': expected,
+            'size': local.stat().st_size,
+            'chapters_embedded': chapter_embedded,
+            'subtitles_embedded': subtitles_embedded
+        }
+
+        save()
+
+
+
 def worker(job):
     try:
         folder=allowed_dir(job['directory'])
@@ -922,6 +1571,30 @@ def worker(job):
                 job, _forge_stage_dir(job['id']) / existing.name
             )
             return
+        if job.get('resume_requested') and not existing.exists() and not existing.is_symlink():
+            recovered = _forge_recover_legacy_streams(
+                job, folder
+            )
+
+            if recovered is not None:
+                _forge_create_publication_checkpoint(
+                    job,
+                    recovered,
+                    existing,
+                    bool(job.get('chapters')),
+                    False
+                )
+
+                _forge_resume_publication(
+                    job, existing
+                )
+
+                _forge_cleanup_completed(
+                    job, recovered
+                )
+
+                return
+
         if job.get('resume_requested') and (existing.exists() or existing.is_symlink()):
             raise ForgePublishError(
                 'Legacy destination has no trusted SHA-256; retained without overwrite'
@@ -952,7 +1625,7 @@ def worker(job):
             Path(out).parent, job.get('total_mb')
         )
         sidecars_before=ytdl104_sidecar_snapshot(Path(out).parent, job['save_as'])
-        cmd=['python3','-m','yt_dlp','--newline','--continue','--no-playlist','--js-runtimes','deno','--no-write-thumbnail','--merge-output-format','mkv','--remux-video','mkv','-f',selected_format,'-o',out,'--print','after_move:filepath:%(filepath)s','--progress-template','download:YTDL_PROGRESS:%(progress.downloaded_bytes)s:%(progress.total_bytes)s:%(progress.total_bytes_estimate)s:%(progress.speed)s:%(progress.eta)s']
+        cmd=['python3','-m','yt_dlp','--newline','--progress','--continue','--no-playlist','--js-runtimes','deno','--no-write-thumbnail','--merge-output-format','mkv','--remux-video','mkv','-f',selected_format,'-o',out,'--print','after_move:filepath:%(filepath)s','--progress-template','download:YTDL_PROGRESS:%(progress.downloaded_bytes)s:%(progress.total_bytes)s:%(progress.total_bytes_estimate)s:%(progress.speed)s:%(progress.eta)s']
         if job['subtitle']!='None': cmd+=['--write-subs','--sub-langs',job['subtitle'],'--embed-subs']
         # Prevent original chapters from being embedded if user explicitly ignored them.
         if job['chapters']: cmd+=['--embed-chapters']
@@ -1023,6 +1696,7 @@ def worker(job):
             if cancelled: raise RuntimeError('Cancelled by user')
             if rc: err=retry_error or 'Video/audio retry failed after subtitle error'
         if rc: raise RuntimeError(err or f'yt-dlp exited with {rc}')
+        stop_monitor.set()
         # YTDL104_FINAL_SUBTITLE_STATUS_VERIFIED
         actual_subtitles=[]
         if final and Path(final).is_file():
@@ -1118,6 +1792,13 @@ def worker(job):
             cancelled=job.get('state')=='cancelling' or str(exc)=='Cancelled by user'
             retry_count=job.get('retries',0)
             if cancelled: job.update(state='cancelled',message='Cancelled',next_retry=None)
+            elif isinstance(exc, ForgeRetryablePublicationError) and retry_count < 3:
+                job.update(
+                    state='retry_wait',
+                    message='Publication retry in 5 minutes: '+str(exc)[:140],
+                    next_retry=(datetime.now(timezone.utc)+timedelta(minutes=5)).isoformat(),
+                    retries=retry_count+1
+                )
             elif _forge_http416(str(exc)) and not job.get('range_recovery_attempted'):
                 job['range_recovery_attempted']=True
                 job['range_recovery_pending']=True
@@ -1129,6 +1810,13 @@ def worker(job):
                 )
             elif retry_count<3 and ytdl104_transient_error(str(exc)): job.update(state='retry_wait',message=str(exc)[:200],next_retry=(datetime.now(timezone.utc)+timedelta(minutes=5)).isoformat(),retries=retry_count+1)
             else: job.update(state='interrupted',message=str(exc)[:200],next_retry=None)
+            print(
+                'FORGE_WORKER_ERROR:',
+                job.get('id'),
+                type(exc).__name__,
+                str(exc),
+                flush=True
+            )
             job.update(updated=now(),finished=now()); save()
     finally:
         if 'stop_monitor' in locals(): stop_monitor.set()
