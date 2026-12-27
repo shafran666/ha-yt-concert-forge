@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, unquote
 import yt_dlp
 
-VERSION="1.0.14"; ROOT=Path('/data'); ROOT.mkdir(exist_ok=True)
+VERSION="1.0.15"; ROOT=Path('/data'); ROOT.mkdir(exist_ok=True)
 OPTIONS=json.loads((ROOT/'options.json').read_text()) if (ROOT/'options.json').exists() else {}
 DEFAULT=Path(OPTIONS.get('download_directory','/media/downloads'))
 DB=ROOT/'jobs.json'; PREF=ROOT/'preferences.json'; UI=Path('/app/index.html'); TZ=ZoneInfo(os.environ.get('TZ','UTC'))
@@ -756,7 +756,7 @@ def _forge_verified_publish(source, destination,
         return destination
 
     fd, tempname = _forge_tempfile.mkstemp(
-        prefix='.forge-',
+        prefix=('.forge-'+str(job['id'])+'-' if job is not None else '.forge-'),
         suffix='.uploading',
         dir=parent
     )
@@ -885,6 +885,52 @@ def _forge_stage_output(original, job_id):
     return str(directory / original.name)
 
 
+def _forge115_conflict(job,local,destination,checkpoint):
+    folder=allowed_dir(job['directory'])
+    if any(j.get('id')!=job['id'] and j.get('save_as')==job['save_as'] and Path(j.get('directory','')).resolve()==folder for j in JOBS):
+        raise ForgePublishError('Destination belongs to another history entry; retained')
+    if Path(job['save_as']).name!=job['save_as'] or destination!=folder/job['save_as']/(job['save_as']+'.mkv'):
+        raise ForgePublishError('Unsafe conflict name')
+    if destination.is_symlink() or destination.resolve()!=destination or not destination.is_file():
+        raise ForgePublishError('Unsafe destination')
+    if local.is_symlink() or not local.is_file() or local.resolve()!=local:
+        raise ForgePublishError('Missing safe checkpoint MKV')
+    if local.stat().st_size!=checkpoint['size'] or _forge_hash(local)!=checkpoint['sha256']:
+        raise ForgePublishError('Checkpoint integrity mismatch')
+    _forge_verify_local_recovery(job,local)
+    _forge_assert_running(job)
+    backup=destination.parent/('.forge-conflict-'+uuid.uuid4().hex)
+    backup.mkdir(mode=0o700)
+    old=backup/destination.name
+    os.link(destination,old,follow_symlinks=False)
+    if _forge_hash(old)!=_forge_hash(destination):
+        raise ForgePublishError('Backup verification failed')
+    _forge_assert_running(job)
+    destination.unlink()
+    print('CONFLICT_RETAINED:',old,flush=True)
+
+def _forge115_local(job,destination):
+    if not job.get('resume_requested') or job.get('publish_checkpoint'):
+        return
+    local=_forge_stage_dir(job['id'])/destination.name
+    if not local.exists() and not local.is_symlink():
+        return
+    metadata=_forge_verify_local_recovery(job,local)
+    _forge_create_publication_checkpoint(job,local,destination,bool(job.get('chapters')),'subtitle' in _forge_media_types(metadata))
+
+def _forge115_stale_uploads(job, destination):
+    parent=Path(destination).parent
+    if not parent.is_dir() or parent.is_symlink() or parent.resolve()!=parent:
+        return
+    jid=str(job['id'])
+    if not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}',jid):
+        raise ForgePublishError('Invalid upload job ID')
+    prefix='.forge-'+jid+'-'
+    for item in parent.iterdir():
+        if item.name.startswith(prefix) and item.name.endswith('.uploading') and item.is_file() and not item.is_symlink():
+            item.unlink()
+            print('STALE_JOB_UPLOAD_REMOVED:',item.name,flush=True)
+
 def _forge_resume_publication(job, destination):
     checkpoint = job.get('publish_checkpoint')
     if not checkpoint:
@@ -902,16 +948,18 @@ def _forge_resume_publication(job, destination):
 
     if not re.fullmatch(r'[0-9a-f]{64}', expected):
         raise ForgePublishError('Invalid publication checkpoint SHA-256')
+    _forge_assert_running(job)
+    _forge115_stale_uploads(job,destination)
 
     if destination.is_symlink():
         raise ForgePublishError('Destination is a symlink')
 
     if destination.exists():
         if not destination.is_file() or _forge_hash(destination) != expected:
-            raise ForgePublishError(
-                'Destination conflict; existing file retained'
-            )
-    else:
+            if not job.get('resume_requested') or not destination.is_file():
+                raise ForgePublishError('Destination conflict retained')
+            _forge115_conflict(job,local,destination,checkpoint)
+    if not destination.exists():
         if not local.is_file() or local.is_symlink():
             raise ForgePublishError('Checkpoint MKV is missing')
 
@@ -1015,7 +1063,47 @@ def _forge_quarantine_partial_files(job):
     return moved
 
 
+def _forge115_cleanup_artifacts(job, local):
+    cp=job.get('publish_checkpoint') or {}
+    if job.get('state')!='completed' or cp.get('state')!='completed': return []
+    local=Path(local); name=job['save_as']
+    if not name or Path(name).name!=name or name in ('.','..'): return []
+    if local.parent!=_forge_stage_dir(job['id']) or cp.get('source')!=str(local): return []
+    folder=allowed_dir(job['directory']); final=folder/name/(name+'.mkv')
+    if cp.get('destination')!=str(final) or final.is_symlink() or not final.is_file() or final.resolve()!=final: return []
+    if final.stat().st_size!=cp.get('size') or _forge_hash(final)!=cp.get('sha256'): return []
+    if any(j.get('id')!=job['id'] and j.get('save_as')==name and Path(j.get('directory','')).resolve()==folder for j in JOBS): return []
+    names={name+x for x in ('.temp.mkv','.meta','.ytdl','.mkv.part','.chaptertemp.mkv')}
+    for fid in str(job.get('format_ids') or '').split('+'):
+        if not re.fullmatch(r'[A-Za-z0-9_-]+',fid): continue
+        for ext in ('mp4','m4a','webm','mkv','opus','aac'):
+            stem=name+'.f'+fid+'.'+ext
+            names.update((stem,stem+'.part',stem+'.ytdl'))
+    removed=[]
+    for base in (local.parent,final.parent):
+        if not base.is_dir() or base.is_symlink() or base.resolve()!=base: continue
+        for item in base.iterdir():
+            if item.name not in names or item.is_symlink() or not item.is_file(): continue
+            try: item.unlink(); removed.append(str(item))
+            except OSError as exc: print('CLEANUP_DEFERRED:',exc,flush=True)
+    if local.parent.is_dir() and not local.parent.is_symlink() and local.parent.resolve()==local.parent:
+        for q in local.parent.iterdir():
+            if not re.fullmatch(r'\.range-recovery-[0-9a-f]{32}',q.name) or q.is_symlink() or not q.is_dir():
+                continue
+            for item in q.iterdir():
+                if item.name in names and (item.name.endswith('.part') or item.name.endswith('.ytdl')) and item.is_file() and not item.is_symlink():
+                    try: item.unlink(); removed.append(str(item))
+                    except OSError as exc: print('CLEANUP_DEFERRED:',exc,flush=True)
+            try: q.rmdir()
+            except OSError: pass
+    print('ARTIFACTS_REMOVED:',len(removed),flush=True)
+    return removed
+
 def _forge_cleanup_completed(job, local):
+    try:
+        _forge115_cleanup_artifacts(job, local)
+    except Exception as exc:
+        print("Artifact cleanup deferred:", exc, flush=True)
     checkpoint = job.get('publish_checkpoint') or {}
 
     if checkpoint.get('state') != 'completed':
@@ -1163,6 +1251,10 @@ def _forge_verify_local_recovery(job, path):
     chapters = metadata.get('chapters') or []
 
     if expected:
+        if len(chapters)==len(expected)+1 and expected[0]['start']>0:
+            first=chapters[0]
+            if abs(float(first.get('start_time') or 0))<0.05 and abs(float(first.get('end_time') or 0)-expected[0]['start'])<=1:
+                chapters=chapters[1:]
         if len(chapters) != len(expected):
             raise ForgePublishError(
                 'Recovered chapter count mismatch'
@@ -1182,7 +1274,9 @@ def _forge_verify_local_recovery(job, path):
                 actual.get('tags') or {}
             ).get('title', '')
 
+            actual_title = {str(k).lower():v for k,v in (actual.get('tags') or {}).items()}.get('title','')
             if actual_title != wanted['title']:
+                print('CHAPTER_TITLE_MISMATCH:', repr(actual.get('tags')), repr(wanted), flush=True)
                 raise ForgePublishError(
                     'Recovered chapter title mismatch'
                 )
@@ -1315,6 +1409,10 @@ def _forge_recover_legacy_streams(job, folder):
         job, source_dir
     )
 
+    for name in (job['save_as']+'.mkv',job['save_as']+'.temp.mkv'):
+        candidate=source_dir/name
+        if candidate.is_file() and not candidate.is_symlink() and candidate.resolve()==candidate:
+            candidates.append(candidate)
     if not candidates:
         return None
 
@@ -1414,7 +1512,7 @@ def _forge_recover_legacy_streams(job, folder):
         metadata_index = len(local_inputs)
 
         command += [
-            '-i', str(metadata_path)
+            '-f', 'ffmetadata', '-i', str(metadata_path)
         ]
 
     if len(local_inputs) == 2:
@@ -1431,7 +1529,6 @@ def _forge_recover_legacy_streams(job, folder):
 
     if chapters:
         command += [
-            '-map_metadata', '-1',
             '-map_chapters', str(metadata_index)
         ]
 
@@ -1555,6 +1652,8 @@ def _forge_create_publication_checkpoint(job, local, destination,
 def worker(job):
     try:
         folder=allowed_dir(job['directory'])
+        if not job.get('save_as') or Path(job['save_as']).name!=job['save_as'] or job['save_as'] in ('.','..'):
+            raise ForgePublishError('Unsafe job output name')
         # YTDL104_CREATE_SAFE_DIRECTORY
         Path(folder).mkdir(parents=True, exist_ok=True)
         import shutil
@@ -1563,15 +1662,16 @@ def worker(job):
 
         with LOCK:
             if job['state'] in ('cancelled','cancelling'): raise RuntimeError('Cancelled by user')
-            job.update(state='downloading',message='Starting download',updated=now()); save()
+            job.update(state='processing',message='Checking recoverable media' if job.get('resume_requested') or job.get('publish_checkpoint') else 'Preparing download',updated=now()); save()
         # YTDL104_DUPLICATE_STATUS_VERIFIED
         existing=folder/job['save_as']/(job['save_as']+'.mkv')
+        _forge115_local(job,existing)
         if _forge_resume_publication(job, existing):
             _forge_cleanup_completed(
                 job, _forge_stage_dir(job['id']) / existing.name
             )
             return
-        if job.get('resume_requested') and not existing.exists() and not existing.is_symlink():
+        if job.get('resume_requested') and not existing.is_symlink():
             recovered = _forge_recover_legacy_streams(
                 job, folder
             )
@@ -1617,7 +1717,7 @@ def worker(job):
                 save()
 
         selected_format=video_format(job)
-        with LOCK: job['format_ids']=selected_format; job['message']='Downloading video'; job['total_mb']=estimate_job_size(job,job.pop('_format_info',{})); job['downloaded_mb']=0.0; save()
+        with LOCK: job['format_ids']=selected_format; job['state']='downloading'; job['message']='Downloading video'; job['total_mb']=estimate_job_size(job,job.pop('_format_info',{})); job['downloaded_mb']=0.0; save()
         # DEV candidate: download and finalization use local per-job staging.
         _forge_target = _ForgePath(out).parent
         out = _forge_stage_output(out, job["id"])

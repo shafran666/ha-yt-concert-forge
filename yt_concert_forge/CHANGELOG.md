@@ -1,3 +1,18 @@
+## 1.0.15
+
+## Fixed
+
+- Improved recovery of interrupted downloads and verified local media through Resume now.
+- Added guarded conflict handling that retains a backup of the previous destination.
+- Improved recovery of legacy media and reconstruction of missing publication checkpoints.
+- Fixed chapter metadata preservation during recovery and validation of chapter timing and titles.
+- Added job-scoped cleanup of recognised temporary artifacts after verified completion.
+- Preserved recoverable data on interruption, pause and publication failure.
+- Improved recovery of job-owned temporary uploads and cleanup of quarantined partial files after successful completion.
+- Improved recovery status messages and retained SHA-256 publication verification.
+
+Conflict backups and unrecognised artifacts are retained deliberately. Existing completed jobs are not migrated or reprocessed automatically.
+
 ## 1.0.14
 
 ### Fixed
